@@ -1,37 +1,119 @@
 <html>
 <body>
-<!--StartFragment--><html><head></head><body><h1>Ch14. 외부 인터럽트 (EXTI) ✅</h1>
-<blockquote>
-<p>[[Bare-metal-C-00-필수개념|00]] 의 NVIC 기본 개념을 먼저 보면 좋다.</p>
-<p>✅ <strong>실기 검증 완료</strong>: STM32CubeIDE로 빌드+다운로드+런까지 실제 보드에서 확인. B1을 누를 때마다 LD1이 토글되고, 터미널에 "BTN Pressed..."가 매번 출력.</p>
-</blockquote>
-<h2>이 챕터가 하는 일 (한 줄 요약)</h2>
-<p>B1(PC13) 버튼을 <strong>폴링 없이 인터럽트로</strong> 감지해서 누르는 순간 LED를 토글하고 UART로 메시지를 출력한다. Ch07에서 폴링으로 읽던 버튼을 이번엔 EXTI+NVIC로 다시 구현하는 셈.</p>
-<h2>1. 이론</h2>
-<h3>왜 폴링이 아니라 인터럽트인가</h3>
-<p>Ch07처럼 <code>while(1)</code> 안에서 버튼 상태를 계속 읽으면(폴링), CPU는 다른 일을 못 하고 계속 그 확인만 해야 한다. 버튼은 사람이 누르는 거라 수백 ms에 한 번 정도밖에 안 바뀌는데, CPU는 초당 수백만번씩 같은 값을 확인하는 낭비가 생긴다. <strong>인터럽트</strong>는 반대로, 평소엔 CPU가 자기 일(또는 절전 모드)을 하다가 실제 이벤트가 발생한 그 순간에만 하드웨어가 CPU를 깨워 정해진 함수(ISR)를 실행시킨다. 이 챕터의 <code>main()</code>의 <code>while(1)</code>이 완전히 비어있는 게 바로 그 증거다 — 모든 동작이 인터럽트만으로 이뤄진다.</p>
-<h3>인터럽트 개념 3형제</h3>
-<ul>
-<li><strong>ISR (Interrupt Service Routine)</strong>: 인터럽트 발생 시 CPU가 실행하는 특수 함수. 인터럽트마다 고유의 ISR이 있다.</li>
-<li><strong>IVT (Interrupt Vector Table)</strong>: 모든 ISR의 주소를 담은 테이블. <code>common/startup/startup_stm32f439zi.s</code>의 벡터테이블이 이 역할.</li>
-<li><strong>NVIC (Nested Vectored Interrupt Controller)</strong>: 인터럽트 우선순위 관리, nested interrupt(더 높은 우선순위가 낮은 우선순위를 선점) 지원.</li>
-</ul>
-<h3>EXTI 라인 ↔ GPIO 핀 매핑 — 왜 SYSCFG가 필요한가</h3>
-<p>EXTI는 16개 라인(EXTI0~15)이 있는데, <strong>핀 번호가 같으면 포트가 달라도 같은 라인을 공유</strong>한다(PA0/PB0/PC0/.../PH0 → 전부 EXTI0). 그래서 "EXTI13 라인은 지금 어느 포트의 13번 핀을 쓸 건지"를 <code>SYSCFG-&gt;EXTICR</code>로 미리 선택해줘야 한다 — 같은 번호의 핀을 여러 포트에서 동시에 EXTI로 못 쓴다는 뜻이기도 하다. PC13은 EXTI13이고, EXTI10~15는 <code>EXTI15_10_IRQHandler</code> 하나를 공유한다(핸들러 안에서 어느 라인인지 직접 <code>PR</code> 비트로 구분해야 함).</p>
-<h3>⚠️ 이 챕터의 유일한 보드 차이: 트리거 방향</h3>
-<p>Ch07에서 확인했듯 이 보드의 B1은 <strong>active-HIGH</strong>다(원서 F411은 active-LOW).</p>
+<!--StartFragment--><html><head></head><body><h1>Ch14. 외부 인터럽트 (EXTI)</h1><blockquote><p><strong>한 줄 요약</strong>: B1(PC13)을 polling하지 않고 EXTI13 + NVIC interrupt로 처리해 LED toggle과 UART message 출력을 수행한다.</p></blockquote><h2>1. 핵심 이론</h2><p>Polling은 CPU가 상태를 계속 반복해서 읽는다. Interrupt 방식에서는 이벤트가 발생했을 때만 CPU가 ISR로 진입한다.</p><h3>핵심 용어</h3><ul><li><p><strong>ISR</strong>: Interrupt Service Routine</p></li><li><p><strong>IVT</strong>: Interrupt Vector Table</p></li><li><p><strong>NVIC</strong>: Cortex-M interrupt controller</p></li><li><p><strong>EXTI</strong>: STM32 external interrupt/event controller</p></li></ul><h3>EXTI line과 GPIO port</h3><p>EXTI는 pin number 기준으로 line이 정해진다.</p><pre><code class="language-text">PA13
+PB13
+PC13
+...
+   └─ 모두 EXTI13 후보
+</code></pre><p>어느 port의 pin을 EXTI13에 연결할지는 <code inline="">SYSCFG-&gt;EXTICR[]</code>로 선택한다.</p><h3>F439ZI 버튼 극성</h3><p>Notion 기록에서는 NUCLEO-F439ZI B1을 active-HIGH로 정리했다.</p><pre><code class="language-text">버튼 안 누름 : Low
+버튼 누름    : High
+</code></pre><p>따라서:</p><pre><code class="language-text">Low → High
+= Rising Edge
+= EXTI-&gt;RTSR
+</code></pre><p>을 사용한다.</p><h3>핵심 register</h3>
+Register | 역할
+-- | --
+SYSCFG->EXTICR[3] | EXTI13을 Port C에 연결
+EXTI->IMR | interrupt mask
+EXTI->RTSR | rising-edge trigger
+EXTI->PR | pending flag
+NVIC | EXTI15_10_IRQn enable
 
-  | 원서 (F411, active-LOW) | 이 저장소 (F439ZI, active-HIGH)
--- | -- | --
-버튼 안 누름 | High | Low
-버튼 누름 | Low | High
-EXTI 트리거 | FTSR (Falling-edge) | RTSR (Rising-edge)
+<p><code inline="">EXTI10 ~ EXTI15</code>는 하나의 <code inline="">EXTI15_10_IRQHandler()</code>를 공유하므로 ISR 안에서 <code inline="">PR</code>을 확인해야 한다.</p><h2>2. 동작 흐름</h2><pre><code class="language-text">B1 / PC13
+   │ Rising Edge
+   ▼
+EXTI13
+   │
+   ▼
+NVIC
+   │
+   ▼
+EXTI15_10_IRQHandler()
+   │
+   ├─ PR13 clear
+   ▼
+exti_callback()
+   │
+   ├─ UART message
+   └─ LD1 toggle
+</code></pre><h2>3. 실제 프로젝트 구조</h2><pre><code class="language-text">
+Ch14_exti/
 
+├── Inc/gpio.h
 
-<h2>2. 코드</h2>
-<h3>gpio_exti.h</h3>
-<pre><code class="language-c">#ifndef GPIO_EXTI_H__
+├── Src/gpio.c
+
+├── Inc/gpio_exti.h
+
+├── Src/gpio_exti.c
+
+├── Inc/uart.h
+
+├── Src/uart.c
+
+├── Src/main.c
+
+</code></pre><blockquote><p><code inline="">syscalls.c</code>, <code inline="">sysmem.c</code>, startup file, linker script, CubeIDE metadata/build output은 Ch04에서 다룬 공통 기반이므로 이 페이지에서는 반복하지 않는다. 아래에는 이 chapter 기능 구현에 직접 사용한 source/header를 전부 기록한다.</p></blockquote><h2>4. 전체 코드</h2><h3><code inline="">Inc/gpio.h</code></h3><pre><code class="language-c">#ifndef GPIO_H
+#define GPIO_H
+
+#include &lt;stdbool.h&gt;
+
+/* ---- LED (PB0, LD1 녹색) ---- */
+void led_init(void);
+void led_on(void);
+void led_off(void);
+
+/* ---- Push Button (PC13, B1) ---- */
+void button_init(void);
+bool get_btn_state(void);
+
+void led_toggle(void);   /* Ch08에서 추가 */
+
+#endif /* GPIO_H */
+</code></pre><h3><code inline="">Src/gpio.c</code></h3><pre><code class="language-c">#include "stm32f4xx.h"
+#include "gpio.h"
+
+#define LED_PIN    0U   /* PB0 = LD1 (녹색) */
+#define BTN_PIN    13U  /* PC13 = B1 */
+
+void led_init(void)
+{
+    RCC-&gt;AHB1ENR |= RCC_AHB1ENR_GPIOBEN;
+
+    GPIOB-&gt;MODER &amp;= ~(0x3UL &lt;&lt; (LED_PIN * 2));
+    GPIOB-&gt;MODER |=  (0x1UL &lt;&lt; (LED_PIN * 2));
+}
+
+void led_on(void)
+{
+    GPIOB-&gt;BSRR = (1UL &lt;&lt; LED_PIN);        /* Set */
+}
+
+void led_off(void)
+{
+    GPIOB-&gt;BSRR = (1UL &lt;&lt; (LED_PIN + 16)); /* Reset */
+}
+
+void button_init(void)
+{
+    RCC-&gt;AHB1ENR |= RCC_AHB1ENR_GPIOCEN;
+
+    GPIOC-&gt;MODER &amp;= ~(0x3UL &lt;&lt; (BTN_PIN * 2));  /* Input */
+    GPIOC-&gt;PUPDR &amp;= ~(0x3UL &lt;&lt; (BTN_PIN * 2));  /* No pull (보드가 자체 처리) */
+}
+
+bool get_btn_state(void)
+{
+    return (GPIOC-&gt;IDR &amp; (1UL &lt;&lt; BTN_PIN)) != 0U;  /* active-HIGH */
+}
+
+void led_toggle(void)
+{
+    GPIOB-&gt;ODR ^= (1UL &lt;&lt; 0);  /* PB0 = LD1 */
+}
+</code></pre><h3><code inline="">Inc/gpio_exti.h</code></h3><pre><code class="language-c">#ifndef GPIO_EXTI_H__
 #define GPIO_EXTI_H__
+
 #include &lt;stdint.h&gt;
 #include "stm32f4xx.h"
 
@@ -40,44 +122,115 @@ EXTI 트리거 | FTSR (Falling-edge) | RTSR (Rising-edge)
 void pc13_exti_init(void);
 
 #endif
-</code></pre>
-<h3>gpio_exti.c</h3>
-<pre><code class="language-c">#include "gpio_exti.h"
+</code></pre><h3><code inline="">Src/gpio_exti.c</code></h3><pre><code class="language-c">#include "gpio_exti.h"
 
 #define GPIOCEN   (1U &lt;&lt; 2)
 #define SYSCFGEN  (1U &lt;&lt; 14)
 
 void pc13_exti_init(void)
 {
-    /* 설정 도중 인터럽트가 끼어들지 않도록 잠시 전역 인터럽트 비활성화 */
     __disable_irq();
 
     RCC-&gt;AHB1ENR |= GPIOCEN;
 
-    /* PC13을 입력으로 설정 */
     GPIOC-&gt;MODER &amp;= ~(1U &lt;&lt; 26);
     GPIOC-&gt;MODER &amp;= ~(1U &lt;&lt; 27);
 
     RCC-&gt;APB2ENR |= SYSCFGEN;
 
-    /* EXTI13을 PORTC로 매핑 (EXTICR[3]은 EXTI12~15 담당) */
+    /* EXTI13 -&gt; PORTC */
     SYSCFG-&gt;EXTICR[3] |= (1U &lt;&lt; 5);
 
-    /* EXTI13 라인 마스크 해제 */
     EXTI-&gt;IMR |= (1U &lt;&lt; 13);
 
-    /* Rising-edge 트리거 (이 보드의 B1은 active-HIGH) */
+    /* 이 보드는 B1이 active-HIGH라 Rising-edge (원서는 FTSR/active-LOW) */
     EXTI-&gt;RTSR |= (1U &lt;&lt; 13);
 
     NVIC_EnableIRQ(EXTI15_10_IRQn);
 
     __enable_irq();
 }
-</code></pre>
-<h3>main.c</h3>
-<pre><code class="language-c">#include "gpio.h"
-#include "gpio_exti.h"
+</code></pre><h3><code inline="">Inc/uart.h</code></h3><pre><code class="language-c">#ifndef __UART_H__
+#define __UART_H__
+
+#include "stm32f4xx.h"
+
+void uart_init(void);
+void uart_write_string(const char *s);
+int __io_putchar(int ch);
+
+#endif
+</code></pre><h3><code inline="">Src/uart.c</code></h3><pre><code class="language-c">#include &lt;stdint.h&gt;
 #include "uart.h"
+
+#define GPIODEN    (1U &lt;&lt; 3)
+#define USART3EN   (1U &lt;&lt; 18)
+
+#define DBG_UART_BAUDRATE 115200U
+#define SYS_FREQ           16000000U
+#define APB1_CLK           SYS_FREQ
+
+#define CR1_TE   (1U &lt;&lt; 3)
+#define CR1_UE   (1U &lt;&lt; 13)
+#define SR_TXE   (1U &lt;&lt; 7)
+
+static void uart_write(int ch);
+static uint16_t compute_uart_bd(uint32_t periph_clk, uint32_t baudrate);
+static void uart_set_baudrate(uint32_t periph_clk, uint32_t baudrate);
+
+int __io_putchar(int ch)
+{
+    uart_write(ch);
+    return ch;
+}
+
+void uart_init(void)
+{
+    RCC-&gt;AHB1ENR |= GPIODEN;
+
+    GPIOD-&gt;MODER &amp;= ~(0x3UL &lt;&lt; (8 * 2));
+    GPIOD-&gt;MODER |=  (0x2UL &lt;&lt; (8 * 2));
+    GPIOD-&gt;MODER &amp;= ~(0x3UL &lt;&lt; (9 * 2));
+    GPIOD-&gt;MODER |=  (0x2UL &lt;&lt; (9 * 2));
+
+    GPIOD-&gt;AFR[1] &amp;= ~(0xFUL &lt;&lt; 0);
+    GPIOD-&gt;AFR[1] |=  (0x7UL &lt;&lt; 0);   /* PD8 -&gt; AF7 (USART3_TX) */
+    GPIOD-&gt;AFR[1] &amp;= ~(0xFUL &lt;&lt; 4);
+    GPIOD-&gt;AFR[1] |=  (0x7UL &lt;&lt; 4);   /* PD9 -&gt; AF7 (USART3_RX) */
+
+    RCC-&gt;APB1ENR |= USART3EN;
+
+    uart_set_baudrate(APB1_CLK, DBG_UART_BAUDRATE);
+
+    USART3-&gt;CR1 = CR1_TE;
+    USART3-&gt;CR1 |= CR1_UE;
+}
+
+static void uart_write(int ch)
+{
+    while (!(USART3-&gt;SR &amp; SR_TXE)) { }
+    USART3-&gt;DR = (ch &amp; 0xFF);
+}
+
+void uart_write_string(const char *s)
+{
+    while (*s) uart_write((int)*s++);
+}
+
+static uint16_t compute_uart_bd(uint32_t periph_clk, uint32_t baudrate)
+{
+    return (uint16_t)((periph_clk + (baudrate / 2U)) / baudrate);
+}
+
+static void uart_set_baudrate(uint32_t periph_clk, uint32_t baudrate)
+{
+    USART3-&gt;BRR = compute_uart_bd(periph_clk, baudrate);
+}
+</code></pre><h3><code inline="">Src/main.c</code></h3><pre><code class="language-c">#include &lt;stdio.h&gt;
+#include "gpio.h"
+#include "gpio_exti.h"
+
+extern void uart_init(void);
 
 int main(void)
 {
@@ -87,13 +240,13 @@ int main(void)
 
     while (1)
     {
-        /* 폴링 없이 인터럽트만으로 동작 — 메인 루프는 아무 일도 안 함 */
+        /* 인터럽트만으로 동작 — 폴링 없음 */
     }
 }
 
 static void exti_callback(void)
 {
-    uart_write_string("BTN Pressed...\r\n");
+    printf("BTN Pressed...\r\n");
     led_toggle();
 }
 
@@ -101,27 +254,14 @@ void EXTI15_10_IRQHandler(void)
 {
     if ((EXTI-&gt;PR &amp; LINE13) != 0)
     {
-        EXTI-&gt;PR |= LINE13;   /* Pending 플래그 먼저 클리어 */
+        EXTI-&gt;PR |= LINE13;
         exti_callback();
     }
 }
-</code></pre>
-<h2>3. 코드 설명 — "왜 이렇게 쓰는가"</h2>
-<p><strong>왜 <code>pc13_exti_init()</code> 맨 처음과 끝에 <code>__disable_irq()</code>/<code>__enable_irq()</code>로 전역 인터럽트를 잠그는가?</strong> 설정 도중(IMR을 언마스크했는데 RTSR은 아직 설정 안 된 상태 등) 우연히 EXTI 조건이 맞아떨어지면, 설정이 덜 끝난 상태에서 인터럽트가 걸려버릴 수 있다. 설정 전체를 "원자적으로" 보이게 하려고 설정 도중엔 인터럽트 자체를 막아버리는 것 — 이건 EXTI뿐 아니라 여러 개의 관련 레지스터를 순서대로 건드려야 하는 초기화 코드에서 흔히 쓰는 안전장치다.</p>
-<p><strong>왜 <code>EXTI-&gt;PR</code>을 반드시 ISR 안에서, 그것도 <code>exti_callback()</code>을 부르기 <em>전에</em> 클리어하는가?</strong> <code>PR</code>(Pending Register)은 "이 라인에 인터럽트 요청이 대기 중이다"를 나타내는 하드웨어 플래그다. 이걸 클리어하지 않으면 ISR이 끝나자마자 NVIC가 "아직 처리 안 된 요청이 있네"라고 보고 즉시 같은 ISR을 또 실행시킨다 — 무한 재진입에 빠진다. 콜백 <em>전에</em> 클리어하는 이유는, 만약 콜백 실행 중에 버튼이 또 눌리면(디바운싱 없는 상황) 그 새 이벤트도 놓치지 않고 다시 PR에 잡히게 하기 위해서다 — 클리어를 나중에 하면 그 사이 발생한 새 이벤트까지 같이 지워버릴 위험이 있다.</p>
-<p><strong>왜 <code>if ((EXTI-&gt;PR &amp; LINE13) != 0)</code>로 라인을 확인하는가, <code>EXTI15_10_IRQHandler</code> 하나면 충분한 거 아닌가?</strong> 이름 그대로 이 핸들러는 EXTI10~15, 즉 6개 라인이 전부 공유한다. 만약 PD10, PE12 같은 다른 핀도 EXTI로 쓰고 있었다면 그 핀의 인터럽트도 같은 핸들러를 부른다. 그래서 핸들러 안에서 "진짜로 어느 라인에서 왔는지"를 <code>PR</code> 비트로 직접 확인해야 한다 — 공유 핸들러의 필수 패턴이다.</p>
-<p><strong>왜 <code>main()</code>의 <code>while(1)</code>이 완전히 비어있는가?</strong> 이건 버그가 아니라 이 챕터의 핵심 설계다. 모든 반응형 동작(버튼 누름 감지, LED 토글, 메시지 출력)이 ISR 안에서 끝나기 때문에, <code>main()</code>은 그냥 CPU가 놀지 않고 살아있게만 해주면 된다. 실무에서는 이 자리에 <code>__WFI()</code>(Wait For Interrupt)를 넣어 인터럽트가 올 때까지 CPU를 절전 모드로 재우는 게 일반적이다([[Bare-metal-C-Ch18-StandbyMode|Ch18]]에서 이 개념을 더 깊게 다룬다).</p>
-<h2>4. 실습 결과</h2>
-<p>STM32CubeIDE로 빌드+다운로드+런까지 실제 보드에서 확인 완료. B1을 누를 때마다 LD1이 토글되고, 터미널에 "BTN Pressed..."가 매번 출력됨.</p>
-<p>검증 결과 (<code>arm-none-eabi-size</code>): text=1272, data=0, bss=2560, 경고 없음.</p>
-<h2>5. 시험 대비 핵심 정리</h2>
-<ul>
-<li>Q. 폴링과 인터럽트의 차이는? → 폴링은 CPU가 계속 확인, 인터럽트는 이벤트 발생 시에만 하드웨어가 CPU를 깨움</li>
-<li>Q. 같은 번호의 핀이 다른 포트에 있어도 EXTI 라인을 공유하는 이유는? → EXTI 컨트롤러 자체가 핀 번호(0~15) 단위로만 16개 라인을 가지고 있고, 어느 포트인지는 SYSCFG-&gt;EXTICR로 별도 선택하기 때문</li>
-<li>Q. PR 플래그를 ISR 안에서 클리어해야 하는 이유는? → 안 지우면 인터럽트가 계속 재진입(무한 반복)됨</li>
-<li>Q. 이 보드는 왜 RTSR(Rising-edge)을 쓰는가? → B1이 active-HIGH라서 누르는 순간이 Low→High 전환이기 때문</li>
-</ul>
-<hr>
-<p><strong>네비게이션</strong>: 이전: [[Bare-metal-C-Ch13-I2C|Ch13. I2C]] · [[Bare‐metal-C-Programming|전체 목차]] · 다음: [[Bare-metal-C-Ch15-RTC|Ch15. RTC]]</p></body></html><!--EndFragment-->
+</code></pre><h2>5. 실습 결과</h2><p>Notion 기록 기준 실제 보드 검증 완료.</p><ul><li><p>B1을 누를 때마다 LD1 toggle</p></li><li><p>Terminal에 <code inline="">BTN Pressed...</code> 출력</p></li><li><p>polling 없이 interrupt 기반으로 동작</p></li></ul><pre><code class="language-text">text = 1272 bytes
+data = 0 bytes
+bss  = 2560 bytes
+warning 없음
+</code></pre><h2>6. 핵심 정리</h2><ul><li><p>EXTI는 pin number 기준 line을 사용하고 port는 SYSCFG에서 선택한다.</p></li><li><p>F439ZI B1은 active-HIGH 기록에 따라 Rising Edge를 사용한다.</p></li><li><p>ISR에서는 pending flag를 처리하고 callback으로 동작을 분리했다.</p></li></ul></body></html><!--EndFragment-->
 </body>
 </html>
