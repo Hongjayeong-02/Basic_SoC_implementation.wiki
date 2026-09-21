@@ -1,75 +1,84 @@
 <html>
 <body>
-<!--StartFragment--><html><head></head><body><h1>Ch05. Make 빌드 시스템</h1>
-<blockquote>
-<p>([[Bare-metal-C-00-필수개념|00 참고]]) Ch03에서 손으로 쳤던 <code>arm-none-eabi-gcc ... -c ...</code> 명령들을 Makefile로 자동화한다. 이 챕터에서 만든 <code>common/mk/common.mk</code>가 이후 모든 챕터의 공용 빌드 템플릿이 된다.</p>
-</blockquote>
-<h2>1. 이론</h2>
-<h3>1.1 Make 기초</h3>
-<ul>
-<li><strong>변수</strong>: <code>CC := arm-none-eabi-gcc</code> 처럼 <code>:=</code>(즉시 확장) 사용</li>
-<li><strong>패턴 규칙</strong>: <code>%.o: %.c</code> 하나로 모든 <code>.c</code> 파일의 컴파일 규칙을 커버</li>
-<li><strong>자동 변수</strong>: <code>$@</code>(타겟), <code>$&lt;</code>(첫 의존파일), <code>$^</code>(전체 의존파일)</li>
-<li><strong><code>include</code></strong>: 챕터 Makefile은 3줄만 쓰고 나머지는 <code>common.mk</code>에 위임</li>
-</ul>
-<h3>1.2 왜 Makefile이 필요한가</h3>
-<p>Ch03의 <code>arm-none-eabi-gcc -E ...</code>, <code>-S ...</code>, <code>-c ...</code> 명령을 매번 손으로 치는 건 비현실적이다. Make는 "이 파일이 저 파일보다 새로워지면 이 규칙을 실행해라"는 <strong>의존성 그래프</strong>를 자동으로 관리해서, 바뀌지 않은 파일은 재컴파일하지 않고 바뀐 파일만 다시 빌드해서 빌드 속도도 빨라진다.</p>
-<h2>2. 코드 (common.mk 핵심 구조)</h2>
-<pre><code class="language-makefile"># common/mk/common.mk (요약)
-CC      := arm-none-eabi-gcc
-OBJCOPY := arm-none-eabi-objcopy
-SIZE    := arm-none-eabi-size
+<!--StartFragment--><html><head></head><body><h1>Ch05. Make Build System</h1><blockquote><p><strong>목표</strong><br>Ch03에서 직접 입력했던 <code inline="">arm-none-eabi-gcc</code> 명령을 Makefile로 자동화하고,<br>반복 가능한 build workflow를 만든다.</p></blockquote><blockquote><p><strong>현재 자료 기준 안내</strong><br>Notion에는 이후 모든 챕터가 <code inline="">common/mk/common.mk</code>를 공유하는 구조로 정리되어 있다.<br>그러나 현재 첨부한 <code inline="">bare-metal 실습코드.zip</code>에는 <code inline="">common/mk/common.mk</code>가 포함되어 있지 않고,<br>실제 확인 가능한 Makefile은 <code inline="">Ch04_linker_startup/manual_build/Makefile</code>이다.<br>따라서 아래에서는 <strong>Notion의 설계 개념과 첨부 ZIP의 실제 Makefile을 구분해서</strong> 기록한다.</p></blockquote><hr><h2>1. 왜 Make가 필요한가</h2><p>Ch03에서는 다음과 같은 명령을 직접 실행했다.</p><pre><code class="language-text">gcc -E
+gcc -S
+gcc -c
+gcc -T ...
+objcopy
+size
+</code></pre><p>파일이 늘어나면 매번 모든 명령을 직접 입력하는 것은 비효율적이다.</p><p>Make는:</p><pre><code class="language-text">Target
+  ↑
+Dependency
+  ↑
+Source
+</code></pre><p>관계를 정의하고 필요한 명령을 자동 실행한다.</p><p>핵심 목적:</p><ul><li><p>Build command 자동화</p></li><li><p>동일 build option 반복 사용</p></li><li><p>변경된 파일 중심 재빌드</p></li><li><p>실수 감소</p></li><li><p>재현 가능한 build 환경 구성</p></li></ul><hr><h1>2. Makefile 기본 구조</h1><p>가장 기본적인 규칙:</p><pre><code class="language-make">target: dependencies
+	command
+</code></pre><p>예:</p><pre><code class="language-make">main.o: main.c
+	arm-none-eabi-gcc -c main.c -o main.o
+</code></pre><p>뜻:</p><blockquote><p><code inline="">main.o</code>를 만들기 위해 <code inline="">main.c</code>가 필요하고, 필요할 때 아래 명령을 실행한다.</p></blockquote><hr><h2>3. 변수</h2><pre><code class="language-make">CC := arm-none-eabi-gcc
+</code></pre><p>이후:</p><pre><code class="language-make">$(CC)
+</code></pre><p>로 사용할 수 있다.</p><p>반복되는 compiler path나 option을 한 곳에서 관리할 수 있다.</p><hr><h2>4. 자동 변수</h2><p>Notion에서 정리한 핵심 자동 변수:</p>
+변수 | 의미
+-- | --
+$@ | 현재 target
+$< | 첫 번째 dependency
+$^ | 전체 dependency
 
-CFLAGS  := -mcpu=cortex-m4 -mthumb -O0 -g3 -Wall
-ifeq ($(USE_CMSIS),1)
-  CFLAGS += -mfloat-abi=hard -mfpu=fpv4-sp-d16 -I$(CMSIS_INC) -DSTM32F439xx
-endif
-
-%.o: %.c
-	$(CC) $(CFLAGS) -c $&lt; -o $@
-
-$(TARGET).elf: $(OBJS)
-	$(CC) $(CFLAGS) -T$(LDSCRIPT) $^ -o $@
-	$(SIZE) $@
-
-$(TARGET).hex: $(TARGET).elf
-	$(OBJCOPY) -O ihex $&lt; $@
-</code></pre>
-<p>각 챕터의 <code>Makefile</code>은 이것만 쓴다:</p>
-<pre><code class="language-makefile">TARGET    := ch06_demo
-CH_SRCS   := Src/main.c
-USE_CMSIS := 1        # CMSIS/디바이스헤더 필요하면 1, 아니면 0
-
-include ../common/mk/common.mk
-</code></pre>
-<h2>3. 코드 설명</h2>
-<h3>3.1 패턴 규칙이 무슨 일을 하는가</h3>
-<p><code>%.o: %.c</code>는 "이름이 같고 확장자만 <code>.c</code>에서 <code>.o</code>로 바뀐 파일 생성 규칙"을 <strong>파일 개수와 상관없이 하나로</strong> 정의한다. <code>Src/main.c</code>, <code>Src/gpio.c</code> 등 여러 파일이 있어도 이 규칙 하나가 각각에 적용된다.</p>
-<h3>3.2 <code>USE_CMSIS=1</code>이 바꾸는 것</h3>
-<p>Ch06부터 <code>USE_CMSIS := 1</code>로 켜면 자동으로 <code>-mfloat-abi=hard -mfpu=fpv4-sp-d16</code>로 전환되고, CMSIS include 경로와 <code>system_stm32f4xx.c</code>가 빌드에 추가된다 — 챕터마다 "CMSIS를 쓰느냐 마느냐"만 지정하면 나머지는 공통 로직이 알아서 처리해준다.</p>
-<h3>3.3 <code>DEBUG</code> 사용자 정의 변수</h3>
-<pre><code class="language-bash">make            # 기본값 DEBUG=1 : -O0 -g3 (디버그용, 심볼 풍부)
-make DEBUG=0    # 최적화 빌드 : -O2
-</code></pre>
-<h2>4. 실습 결과</h2>
-
-빌드 | .text | .data | .bss
--- | -- | -- | --
-make (DEBUG=1, 기본) | 704 | 4 | 2564
-make DEBUG=0 | 668 | 4 | 2564
-
-
-<p><code>-O2</code> 최적화로 코드 크기가 36바이트 줄어드는 것을 직접 확인했다 — 같은 소스라도 최적화 수준에 따라 결과물이 달라진다는 좋은 예.</p>
-<h2>5. 알려진 단순화</h2>
-<p><code>common/startup/startup_stm32f439zi.s</code>의 <code>.o</code> 산출물이 <code>common/startup/</code> 안에 생기는데, 여러 챕터를 동시에 병렬 빌드(<code>make -j</code>)하면 이 파일을 두 빌드가 동시에 쓸 수 있다. 학습용 저장소라 문제될 정도는 아니지만, 실무라면 챕터별 <code>build/</code> 하위 디렉토리로 목적파일을 분리하는 게 맞다.</p>
-<h2>6. 시험 대비 핵심 정리</h2>
-<ul>
-<li><strong>Q. <code>%.o: %.c</code>는 무슨 규칙?</strong> → 패턴 규칙. 모든 <code>.c</code> 파일을 같은 이름의 <code>.o</code>로 컴파일하는 규칙을 하나로 커버</li>
-<li><strong>Q. <code>$@</code>, <code>$&lt;</code>, <code>$^</code>는 각각?</strong> → <code>$@</code>=타겟 이름, <code>$&lt;</code>=첫 번째 의존파일, <code>$^</code>=전체 의존파일 목록</li>
-<li><strong>Q. Make가 손 명령보다 나은 이유는?</strong> → 의존성 그래프로 바뀌지 않은 파일을 자동으로 건너뛰어 빌드 속도 향상, 재현성 확보</li>
-<li><strong>Q. <code>USE_CMSIS=1</code>이 바꾸는 것 세 가지는?</strong> → FPU 컴파일 옵션, CMSIS include 경로, <code>system_stm32f4xx.c</code> 빌드 포함 여부</li>
-</ul>
-<hr>
-<p><strong>네비게이션</strong>: 이전: [[Bare-metal-C-Ch04-링커스크립트와-스타트업|Ch04. 링커스크립트와 스타트업]] · [[Bare‐metal-C-Programming|전체 목차]] · 다음: [[Bare-metal-C-Ch06-CMSIS|Ch06. CMSIS]]</p></body></html><!--EndFragment-->
+<p>즉:</p><pre><code class="language-text">.text : 704 → 668
+</code></pre><p>으로 36 byte 감소했다고 기록되어 있다.</p><p>이 결과는 Notion의 당시 공용 Makefile 구성에서 측정한 기록이며, 현재 ZIP의 manual Makefile과 정확히 같은 build configuration이라고 단정하지 않는다.</p><hr><h1>14. Make를 쓰는 핵심 이유</h1><p>Ch03:</p><pre><code class="language-text">명령을 직접 하나씩 실행
+</code></pre><p>Ch05:</p><pre><code class="language-text">Build rule을 Makefile에 기록
+↓
+make 한 번으로 재현
+</code></pre><p>즉 Makefile은 단순히 명령어를 줄이는 파일이 아니다.</p><pre><code class="language-text">Compiler option
+Source list
+Linker script
+Build dependency
+Output naming
+Optimization setting
+</code></pre><p>을 모두 <strong>build specification</strong>으로 기록한다.</p><hr><h1>15. 프로젝트에서의 역할</h1><p>Notion의 최종 설계 의도:</p><pre><code class="language-text">각 Chapter
+    │
+    ├─ Source file만 정의
+    ├─ TARGET 정의
+    └─ CMSIS 사용 여부 정의
+          │
+          ▼
+     common.mk include
+          │
+          ▼
+     공통 build flow
+</code></pre><p>이 방식은 chapter 수가 늘어날수록 중복을 크게 줄인다.</p><hr><h1>16. 알려진 단순화</h1><p>Notion에는 공용 startup object를 여러 chapter가 동시에 사용할 때 병렬 build에서 충돌 가능성이 있다고 기록되어 있다.</p><p>학습용 구조에서는 큰 문제가 없지만 더 견고한 구조라면:</p><pre><code class="language-text">Chapter07/build/
+Chapter08/build/
+Chapter09/build/
+...
+</code></pre><p>처럼 chapter별 output directory를 따로 두는 편이 안전하다.</p><hr><h1>17. Ch03 → Ch04 → Ch05 연결</h1><pre><code class="language-text">Ch03
+GNU ARM 명령을 직접 실행
+        │
+        ▼
+Ch04
+Linker Script / Startup File 직접 작성
+        │
+        ▼
+Ch05
+그 build 과정을 Makefile로 자동화
+</code></pre><p>세 챕터는 따로 떨어진 내용이 아니라 하나의 흐름이다.</p><pre><code class="language-text">Source Code
++
+Startup
++
+Linker Script
++
+Compiler Options
+        │
+        ▼
+      Make
+        │
+        ▼
+       ELF
+</code></pre><hr><h1>18. 핵심 정리</h1><h3>Makefile</h3><blockquote><p>Build 과정을 반복 가능하게 기술한 규칙 파일.</p></blockquote><h3>Pattern rule</h3><pre><code class="language-make">%.o: %.c
+</code></pre><p>같은 형태의 여러 파일에 공통 build 규칙 적용.</p><h3>자동 변수</h3><pre><code class="language-text">$@ : target
+$&lt; : first prerequisite
+$^ : all prerequisites
+</code></pre><h3>현재 ZIP에서 Optimization 변경</h3><pre><code class="language-bash">make
+make OPT=-O2
+</code></pre><hr><h2>19. 이 챕터에서 배운 점</h2><ul><li><p>직접 치던 compiler/linker 명령을 Makefile로 자동화했다.</p></li><li><p>compiler option을 변수화해 build configuration을 관리했다.</p></li><li><p><code inline="">$@</code>, <code inline="">$&lt;</code>, <code inline="">$^</code> 자동 변수의 역할을 이해했다.</p></li><li><p><code inline="">-O0</code>과 <code inline="">-O2</code>가 결과 binary size에 영향을 줄 수 있음을 확인했다.</p></li><li><p>Linker Script와 Startup File을 build system 안에 통합하는 방법을 이해했다.</p></li><li><p>이후 peripheral chapter들이 동일한 build 기반을 재사용할 수 있는 구조를 학습했다.</p></li></ul></body></html><!--EndFragment-->
 </body>
 </html>
