@@ -1,7 +1,6 @@
 # Bare-Metal C Programming
 
 - [Home](Home)
-- [Bare-Metal C Programming](Bare-metal-C-Programming)
 
 ## Fundamentals
 - [Ch02. 메모리 주소로 레지스터 직접 정의](Ch02.-메모리-주소로-레지스터-직접-정의)
