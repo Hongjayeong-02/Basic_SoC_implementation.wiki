@@ -1,31 +1,55 @@
 <html>
 <body>
-<!--StartFragment--><html><head></head><body><h1>Ch11. ADC (Analog-to-Digital Converter)</h1>
-<blockquote>
-<p>[[Bare-metal-C-00-필수개념|00]] 와 [[Bare-metal-C-Ch07-GPIO|Ch07. GPIO]](이 챕터가 출력에 재사용) 를 먼저 보면 좋다.</p>
-</blockquote>
-<h2>이 챕터가 하는 일 (한 줄 요약)</h2>
-<p>PA1 핀에 걸리는 <strong>아날로그 전압(0~3.3V)</strong> 을 ADC로 <strong>디지털 숫자(0~4095)</strong> 로 바꿔서, 계속 UART로 출력한다. 포텐셔미터(가변저항)를 돌리면 출력되는 숫자가 실시간으로 바뀐다.</p>
-<h2>1. 이론</h2>
-<h3>ADC가 하는 일 — 아날로그를 어떻게 숫자로 바꾸나</h3>
-<p>CPU는 디지털(0 아니면 1)만 이해한다. 근데 센서나 가변저항은 연속적인 전압(예: 1.7V, 2.3V처럼 무한히 세밀한 값)을 낸다. ADC는 이 연속적인 전압을 "몇 단계로 쪼갠 숫자"로 근사해서 바꿔주는 하드웨어다. 이 칩의 ADC는 <strong>12비트</strong>라서 0~4095(2¹²=4096단계) 사이의 정수로 결과가 나온다. 0V면 0, 3.3V(기준전압)면 4095에 가까운 값이다.</p>
-<h3>이 챕터는 "보드 차이 없음" 첫 사례</h3>
-<p>Ch06~10까지는 매번 "원서(F411) vs 이 보드(F439ZI)" 핀/레지스터 차이표가 있었는데, ADC1 모듈은 STM32F4 시리즈 전체가 공유하는 동일한 IP(내부 회로 설계)라서 <strong>PA1→ADC1_IN1 매핑, 레지스터, 비트 위치가 원서와 완전히 동일</strong>하다. 코드를 그대로 갖다 써도 되고, 배선만 이 보드의 PA1 핀에 하면 된다 — "보드가 달라도 안 바뀌는 부분도 있다"는 걸 확인하는 챕터.</p>
-<h3>핵심 레지스터</h3>
-
-레지스터 | 역할
+<!--StartFragment--><html><head></head><body><h1>Ch11. ADC (Analog-to-Digital Converter)</h1><blockquote><p><strong>한 줄 요약</strong>: PA1의 아날로그 입력을 ADC1 Channel 1로 연속 변환하고 결과를 UART/printf로 출력한다.</p></blockquote><h2>1. 핵심 이론</h2><p>ADC는 연속적인 아날로그 전압을 디지털 정수로 변환한다. 이 실습의 ADC 결과는 12-bit이므로 출력 범위는 <code inline="">0 ~ 4095</code>이다.</p><pre><code class="language-text">0 V     → 0 부근
+VREF    → 4095 부근
+</code></pre><h3>보드 차이</h3><p>Notion 정리에서는 PA1 → ADC1_IN1 매핑과 ADC1 register 구성이 원서 F411과 F439ZI에서 동일하다고 정리했다.</p><h3>핵심 레지스터</h3>
+Register | 역할
 -- | --
-ADC1->SQR3 | 변환 순서(시퀀스)의 각 순번에 어떤 채널을 쓸지 지정. 여기선 채널1(PA1) 하나만
-ADC1->SQR1 | 시퀀스 길이 L[3:0]. 0=채널 1개만 변환한다는 뜻
-ADC1->CR2 | ADON(bit0, 전원 켜기), CONT(bit1, 연속 변환), SWSTART(bit30, 소프트웨어로 변환 시작)
-ADC1->SR | EOC(bit1, End Of Conversion — 변환 끝났다는 신호)
-ADC1->DR | 변환 결과가 담기는 곳(0~4095)
+ADC1->SQR3 | 변환 sequence의 첫 channel 선택
+ADC1->SQR1 | sequence 길이
+ADC1->CR2 | ADON, CONT, SWSTART
+ADC1->SR | EOC 변환 완료
+ADC1->DR | 변환 결과
 
+<h3>Continuous conversion</h3><pre><code class="language-c">ADC1-&gt;CR2 |= CR2_CONT;
+ADC1-&gt;CR2 |= CR2_SWSTART;
+</code></pre><p><code inline="">CONT=1</code>이므로 <code inline="">SWSTART</code>를 한 번 설정한 뒤 ADC가 연속 변환을 수행한다.</p><h3>EOC polling</h3><pre><code class="language-c">while (!(ADC1-&gt;SR &amp; SR_EOC)) { }
+return ADC1-&gt;DR;
+</code></pre><p>변환이 끝났음을 확인한 뒤 결과 register를 읽는다.</p><h2>2. 동작 흐름</h2><pre><code class="language-text">PA1
+ │ Analog input
+ ▼
+GPIOA MODER = Analog
+ │
+ ▼
+ADC1 Channel 1
+ │
+ ▼
+Continuous Conversion
+ │
+ ▼
+EOC = 1
+ │
+ ▼
+ADC1-&gt;DR
+ │
+ ▼
+printf → USART3 → PC
+</code></pre><h2>3. 실제 프로젝트 구조</h2><pre><code class="language-text">
+Ch11_adc/
 
-<h2>2. 코드</h2>
-<h3>adc.h</h3>
-<pre><code class="language-c">#ifndef ADC_H__
+├── Inc/adc.h
+
+├── Src/adc.c
+
+├── Inc/uart.h
+
+├── Src/uart.c
+
+├── Src/main.c
+
+</code></pre><blockquote><p><code inline="">syscalls.c</code>, <code inline="">sysmem.c</code>, startup file, linker script, CubeIDE metadata/build output은 Ch04에서 다룬 공통 기반이므로 이 페이지에서는 반복하지 않는다. 아래에는 이 chapter 기능 구현에 직접 사용한 source/header를 전부 기록한다.</p></blockquote><h2>4. 전체 코드</h2><h3><code inline="">Inc/adc.h</code></h3><pre><code class="language-c">#ifndef ADC_H__
 #define ADC_H__
+
 #include &lt;stdint.h&gt;
 #include "stm32f4xx.h"
 
@@ -34,33 +58,29 @@ void start_conversion(void);
 uint32_t adc_read(void);
 
 #endif
-</code></pre>
-<h3>adc.c</h3>
-<pre><code class="language-c">#include "adc.h"
+</code></pre><h3><code inline="">Src/adc.c</code></h3><pre><code class="language-c">#include "adc.h"
 
-#define GPIOAEN         (1U &lt;&lt; 0)
-#define ADC1EN          (1U &lt;&lt; 8)   /* RCC_APB2ENR.ADC1EN */
+#define GPIOAEN       (1U &lt;&lt; 0)
+#define ADC1EN        (1U &lt;&lt; 8)
+#define ADC_CH1       (1U &lt;&lt; 0)
+#define ADC_SEQ_LEN_1 0x00U
 
-#define ADC_CH1         (1U &lt;&lt; 0)
-#define ADC_SEQ_LEN_1   0x00U
-
-#define CR2_ADON        (1U &lt;&lt; 0)
-#define CR2_CONT        (1U &lt;&lt; 1)
-#define CR2_SWSTART     (1U &lt;&lt; 30)
-#define SR_EOC          (1U &lt;&lt; 1)
+#define CR2_ADON      (1U &lt;&lt; 0)
+#define CR2_CONT      (1U &lt;&lt; 1)
+#define CR2_SWSTART   (1U &lt;&lt; 30)
+#define SR_EOC        (1U &lt;&lt; 1)
 
 void pa1_adc_init(void)
 {
     RCC-&gt;AHB1ENR |= GPIOAEN;
 
-    /* PA1을 Analog 모드(11)로 */
     GPIOA-&gt;MODER |= (1U &lt;&lt; 2);
-    GPIOA-&gt;MODER |= (1U &lt;&lt; 3);
+    GPIOA-&gt;MODER |= (1U &lt;&lt; 3);   /* PA1 -&gt; Analog 모드 */
 
     RCC-&gt;APB2ENR |= ADC1EN;
 
-    ADC1-&gt;SQR3 = ADC_CH1;       /* 시퀀스 1번째 = 채널1 */
-    ADC1-&gt;SQR1 = ADC_SEQ_LEN_1; /* 시퀀스 길이 = 1 */
+    ADC1-&gt;SQR3 = ADC_CH1;
+    ADC1-&gt;SQR1 = ADC_SEQ_LEN_1;
 
     ADC1-&gt;CR2 |= CR2_ADON;
 }
@@ -76,12 +96,90 @@ uint32_t adc_read(void)
     while (!(ADC1-&gt;SR &amp; SR_EOC)) { }
     return ADC1-&gt;DR;
 }
-</code></pre>
-<h3>main.c (핵심 부분)</h3>
-<pre><code class="language-c">int main(void)
-{
-    uint32_t sensor_value;
+</code></pre><h3><code inline="">Inc/uart.h</code></h3><pre><code class="language-c">#ifndef __UART_H__
+#define __UART_H__
 
+#include "stm32f4xx.h"
+
+void uart_init(void);
+void uart_write_string(const char *s);
+int __io_putchar(int ch);
+
+#endif
+</code></pre><h3><code inline="">Src/uart.c</code></h3><pre><code class="language-c">#include &lt;stdint.h&gt;
+#include "uart.h"
+
+#define GPIODEN    (1U &lt;&lt; 3)
+#define USART3EN   (1U &lt;&lt; 18)
+
+#define DBG_UART_BAUDRATE 115200U
+#define SYS_FREQ           16000000U
+#define APB1_CLK           SYS_FREQ
+
+#define CR1_TE   (1U &lt;&lt; 3)
+#define CR1_UE   (1U &lt;&lt; 13)
+#define SR_TXE   (1U &lt;&lt; 7)
+
+static void uart_write(int ch);
+static uint16_t compute_uart_bd(uint32_t periph_clk, uint32_t baudrate);
+static void uart_set_baudrate(uint32_t periph_clk, uint32_t baudrate);
+
+int __io_putchar(int ch)
+{
+    uart_write(ch);
+    return ch;
+}
+
+void uart_init(void)
+{
+    RCC-&gt;AHB1ENR |= GPIODEN;
+
+    GPIOD-&gt;MODER &amp;= ~(0x3UL &lt;&lt; (8 * 2));
+    GPIOD-&gt;MODER |=  (0x2UL &lt;&lt; (8 * 2));
+    GPIOD-&gt;MODER &amp;= ~(0x3UL &lt;&lt; (9 * 2));
+    GPIOD-&gt;MODER |=  (0x2UL &lt;&lt; (9 * 2));
+
+    GPIOD-&gt;AFR[1] &amp;= ~(0xFUL &lt;&lt; 0);
+    GPIOD-&gt;AFR[1] |=  (0x7UL &lt;&lt; 0);   /* PD8 -&gt; AF7 (USART3_TX) */
+    GPIOD-&gt;AFR[1] &amp;= ~(0xFUL &lt;&lt; 4);
+    GPIOD-&gt;AFR[1] |=  (0x7UL &lt;&lt; 4);   /* PD9 -&gt; AF7 (USART3_RX) */
+
+    RCC-&gt;APB1ENR |= USART3EN;
+
+    uart_set_baudrate(APB1_CLK, DBG_UART_BAUDRATE);
+
+    USART3-&gt;CR1 = CR1_TE;
+    USART3-&gt;CR1 |= CR1_UE;
+}
+
+static void uart_write(int ch)
+{
+    while (!(USART3-&gt;SR &amp; SR_TXE)) { }
+    USART3-&gt;DR = (ch &amp; 0xFF);
+}
+
+void uart_write_string(const char *s)
+{
+    while (*s) uart_write((int)*s++);
+}
+
+static uint16_t compute_uart_bd(uint32_t periph_clk, uint32_t baudrate)
+{
+    return (uint16_t)((periph_clk + (baudrate / 2U)) / baudrate);
+}
+
+static void uart_set_baudrate(uint32_t periph_clk, uint32_t baudrate)
+{
+    USART3-&gt;BRR = compute_uart_bd(periph_clk, baudrate);
+}
+</code></pre><h3><code inline="">Src/main.c</code></h3><pre><code class="language-c">#include &lt;stdio.h&gt;
+#include "adc.h"
+#include "uart.h"
+
+int sensor_value;
+
+int main(void)
+{
     uart_init();
     pa1_adc_init();
     start_conversion();
@@ -89,26 +187,13 @@ uint32_t adc_read(void)
     while (1)
     {
         sensor_value = adc_read();
-        uart_print_value(sensor_value);   /* "Sensor Value: NNNN\r\n" 출력 */
-        systick_msec_delay(200);
+        printf("Sensor Value: %d\r\n", sensor_value);
     }
 }
-</code></pre>
-<h2>3. 코드 설명 — "왜 이렇게 쓰는가"</h2>
-<p><strong>왜 <code>CONT</code>(연속 변환)를 켜두고 <code>start_conversion()</code>은 딱 한 번만 부르는가?</strong> ADC에는 두 가지 사용 방식이 있다: ①한 번 변환하고 멈추는 단발(single) 모드, ②<code>CONT=1</code>로 켜두면 변환이 끝나자마자 자동으로 다음 변환을 계속 시작하는 연속(continuous) 모드. 이 코드는 연속 모드를 쓰기 때문에 <code>while(1)</code> 루프 안에서 <code>adc_read()</code>를 부를 때마다 ADC가 "이미 백그라운드에서 계속 돌고 있는 최신 변환값"을 EOC 대기 후 가져오는 구조다 — 매번 <code>SWSTART</code>를 다시 켤 필요가 없다. 만약 단발 모드였다면 <code>adc_read()</code> 안에서 매번 <code>SWSTART</code>를 다시 세팅해야 한다.</p>
-<p><strong>왜 <code>MODER</code>를 두 비트 다 <code>|=</code>로만 세팅하는가 (clear 없이)?</strong> 다른 챕터(GPIO 출력 등)에서는 항상 <code>&amp;= ~(...)</code> 로 지우고 <code>|=</code>로 세팅하는 clear-then-set 패턴을 쓰는데, 여기서는 OR만 했다. 이유는 GPIO의 <code>MODER</code> 리셋(전원 켤 때) 기본값이 대부분 <code>11</code>(Analog 모드)이기 때문이다 — 이미 0이 아니라 1로 채워져 있는 상태라, 지울 필요 없이 두 비트를 1로 만들면(OR) 결과적으로 <code>11</code>이 된다. 다만 이건 "리셋값을 안다"는 전제가 있어야 안전한 축약이라, 값을 안다고 clear를 생략하는 게 항상 안전하진 않으므로, 헷갈리면 항상 clear-then-set을 쓰는 게 안전하다.</p>
-<p><strong>왜 <code>adc_read()</code>는 <code>EOC</code>를 기다린 다음에 <code>DR</code>을 읽는가?</strong> ADC가 전압을 숫자로 바꾸는 데는 물리적으로 시간이 걸린다(샘플링 + 변환 시간). 그 작업이 끝나기 전에 <code>DR</code>을 읽으면 이전 변환값이거나 쓰레기값이 나올 수 있다. <code>EOC</code> 플래그는 "지금 DR에 있는 값이 방금 끝난 유효한 변환 결과"라는 걸 보장해주는 신호라서, UART의 <code>TXE</code> 폴링과 똑같은 논리로 "준비될 때까지 기다렸다가 읽는다"는 패턴이 반복된다 — 이게 베어메탈에서 가장 흔한 관용구다: <strong>상태 레지스터의 플래그를 폴링 → 준비되면 데이터 레지스터를 읽거나 쓴다.</strong></p>
-<h2>4. 실습 결과</h2>
-<p>CubeIDE 빌드+다운로드+런까지 실제 보드에서 확인 완료. 포텐셔미터 배선 시 노브를 돌리면 출력값이 대략 0~4095 사이에서 따라 움직이는 것을 확인.</p>
-<p>검증 결과 (<code>arm-none-eabi-size</code>): text=1420, data=0, bss=2560, 경고 없음.</p>
-<h2>5. 시험 대비 핵심 정리</h2>
-<ul>
-<li>Q. 12비트 ADC의 출력 범위는? → 0~4095 (2¹²단계)</li>
-<li>Q. <code>CONT</code> 비트를 켜는 이유는? → 매번 <code>SWSTART</code>를 다시 안 켜도 ADC가 계속 자동으로 재변환하게 하려고</li>
-<li>Q. <code>EOC</code> 플래그를 기다리는 이유는? → 변환이 실제로 끝난 뒤의 유효한 값만 <code>DR</code>에서 읽기 위해(폴링 동기화)</li>
-<li>Q. 이 챕터에서 보드 차이가 없는 이유는? → ADC1은 STM32F4 시리즈 전체가 공유하는 공통 IP라서 PA1 핀 매핑과 레지스터가 F411/F439 동일</li>
-</ul>
-<hr>
-<p><strong>네비게이션</strong>: 이전: [[Bare-metal-C-Ch10-UART|Ch10. UART]] · [[Bare‐metal-C-Programming|전체 목차]] · 다음: [[Bare-metal-C-Ch12-SPI|Ch12. SPI]]</p></body></html><!--EndFragment-->
+</code></pre><h2>5. 실습 결과</h2><p>Notion 기록 기준 실제 보드에서 potentiometer 입력을 사용해 <code inline="">0 ~ 4095</code> 범위로 ADC 값이 변하는 것을 확인했다.</p><pre><code class="language-text">text = 1420 bytes
+data = 0 bytes
+bss  = 2560 bytes
+warning 없음
+</code></pre><h3>현재 ZIP과 Notion 기록의 차이</h3><p>Notion 설명의 예시 <code inline="">main()</code>에는 출력 사이에 <code inline="">systick_msec_delay(200)</code>가 포함되어 있지만, <strong>현재 첨부 ZIP의 실제 <code inline="">Ch11_adc/Src/main.c</code>에는 delay가 없다.</strong><br>이 Wiki의 전체 코드는 첨부 ZIP의 실제 파일을 그대로 싣는다.</p><h2>6. 핵심 정리</h2><ul><li><p>12-bit ADC 결과 범위는 0~4095다.</p></li><li><p>Continuous mode에서는 SWSTART 후 반복 변환된다.</p></li><li><p>EOC를 확인한 뒤 DR을 읽는다.</p></li></ul></body></html><!--EndFragment-->
 </body>
 </html>
