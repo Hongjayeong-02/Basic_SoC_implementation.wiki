@@ -1,77 +1,363 @@
 <html>
 <body>
-<!--StartFragment--><html><head></head><body><h1>Ch15. Real-Time Clock (RTC) ✅</h1>
-<blockquote>
-<p>[[Bare-metal-C-00-필수개념|00]] 를 먼저 보면 좋다.</p>
-<p>✅ <strong>실기 검증 완료</strong>: STM32CubeIDE로 빌드+다운로드+런까지 실제 보드에서 확인. 매초 시:분:초가 정확히 올라가고, 자정을 넘어가며 날짜(09-19→09-20)까지 정상 롤오버되는 것을 확인.</p>
-</blockquote>
-<h2>이 챕터가 하는 일 (한 줄 요약)</h2>
-<p>STM32 RTC 페리페럴을 LSI(내부 저속 오실레이터) 클럭으로 초기화해서 시/분/초, 월/일/년 달력을 1초마다 UART로 출력한다.</p>
-<h2>1. 이론</h2>
-<h3>RTC가 다른 타이머(Ch09)와 다른 점</h3>
-<p>Ch09의 TIM은 코어 클럭이 꺼지면(저전력 모드 등) 같이 멈춘다. RTC는 <strong>백업 도메인</strong>이라는 별도 전원 영역에 있어서, 메인 전원이 나가도(코인 셀 배터리로) 계속 돌아가도록 설계된 페리페럴이다. 그래서 RTC 레지스터를 만지려면 일반 페리페럴과 달리 "백업 도메인 접근 허용"이라는 별도 절차(<code>PWR-&gt;CR</code>의 <code>DBP</code> 비트)가 필요하다 — 아무 때나 막 쓰면 실수로 배터리 백업 데이터를 건드릴 수 있기 때문에 걸어둔 안전장치다.</p>
-<h3>클럭 소스와 프리스케일러 — 왜 두 단계로 나누는가</h3>
-<p>RTC는 LSE(외부 크리스탈, 정확)/LSI(내부 RC, 부정확하지만 배선 불필요)/HSE 중 하나를 쓸 수 있다. 이 저장소는 원서와 동일하게 배선 없이 바로 되는 <strong>LSI</strong>를 쓴다(정확도가 중요한 실제 제품이면 LSE를 써야 함 — Ch08 SysTick에서 봤던 "용도에 따라 클럭 소스를 고른다"는 원칙이 여기서도 반복).</p>
-<pre><code class="language-text">LSI(~32kHz) --(Asynchronous, /128)--&gt; --(Synchronous, /256)--&gt; 1Hz
-</code></pre>
-<p><strong>왜 프리스케일러를 한 번에 안 나누고 Asynch/Synch 두 단계로 나누는가?</strong> RTC 하드웨어 자체가 이렇게 설계돼 있다 — Asynchronous 단은 저전력 상태에서도 안정적으로 도는 1차 분주기이고, Synchronous 단은 이후 세밀한 서브초(subsecond) 타임스탬프 기능에 쓰려고 마련된 2차 분주기다. <code>RTC_ASYNCH_PREDIV=0x7F</code>(127, /128), <code>RTC_SYNCH_PREDIV=0x00F9</code>(249, /250)를 곱하면 32768에 가까워져서 결과적으로 약 1Hz 캘린더 클럭이 나온다.</p>
-<h3>핵심 레지스터</h3>
-
-레지스터 | 역할
+<!--StartFragment--><html><head></head><body><h1>Ch15. Real-Time Clock (RTC)</h1><blockquote><p><strong>한 줄 요약</strong>: LSI를 RTC clock source로 사용해 시간/날짜를 설정하고 BCD 값을 읽어 1초마다 UART로 출력한다.</p></blockquote><h2>1. 핵심 이론</h2><p>RTC는 일반-purpose timer와 달리 <strong>backup domain</strong>에 속하는 peripheral이다. Notion에서는 main system과 분리된 영역에서 시간을 유지하는 장치로 정리했다.</p><h3>초기화에 필요한 추가 절차</h3><p>RTC register는 일반 peripheral보다 보호 절차가 많다.</p><pre><code class="language-text">PWR clock enable
+   ↓
+DBP = backup domain write enable
+   ↓
+LSI enable + ready wait
+   ↓
+RTC clock source select
+   ↓
+RTC enable
+   ↓
+WPR unlock sequence
+   ↓
+Initialization mode
+   ↓
+Time / Date / Prescaler 설정
+   ↓
+Initialization mode exit
+   ↓
+Synchronization wait
+   ↓
+WPR lock
+</code></pre><h3>Write protection key</h3><pre><code class="language-text">0xCA
+  ↓
+0x53
+</code></pre><p>순서로 <code inline="">RTC-&gt;WPR</code>에 기록해 write protection을 해제한다.</p><h3>BCD</h3><p>RTC의 Time/Date field는 BCD 형식을 사용한다.</p><p>예:</p><pre><code class="language-text">0x59 → decimal 59
+</code></pre><p>변환 코드는:</p><pre><code class="language-c">((value &gt;&gt; 4U) * 10U) + (value &amp; 0x0FU)
+</code></pre><h3>핵심 register</h3>
+Register | 역할
 -- | --
-RTC->TR | 시간 레지스터. 시/분/초를 BCD로 저장
-RTC->DR | 날짜 레지스터. 연/월/일/요일을 BCD로 저장
-RTC->CR | 제어. FMT 비트로 12/24시간제 선택
-RTC->ISR | 초기화 모드 진입 여부(INITF), 레지스터 동기화 여부(RSF)
-RTC->PRER | Asynch/Synch 프리스케일러 값
-RTC->WPR | 쓰기 보호. 0xCA→0x53 순서로 써야 잠금 해제
-PWR->CR | DBP 비트로 백업 도메인 접근 허용
-RCC->BDCR | 백업 도메인 제어: RTC 클럭 소스 선택, RTC 활성화
-RCC->CSR | LSI 오실레이터 LSION/LSIRDY
+RTC->TR | Time
+RTC->DR | Date
+RTC->ISR | init/synchronization flags
+RTC->PRER | prescaler
+RTC->WPR | write protection
+RCC->BDCR | backup-domain / RTC clock
+PWR->CR | backup domain write access
 
+<h2>2. 동작 흐름</h2><pre><code class="language-text">LSI enable
+   │
+   ▼
+Backup Domain 접근 허용
+   │
+   ▼
+RTC source = LSI
+   │
+   ▼
+WPR unlock
+   │
+   ▼
+INIT mode
+   │
+   ├─ Date
+   ├─ Time
+   └─ Prescaler
+   │
+   ▼
+INIT exit + sync
+   │
+   ▼
+TR / DR read
+   │
+   ▼
+BCD → Decimal
+   │
+   ▼
+UART output
+</code></pre><h2>3. 실제 프로젝트 구조</h2><pre><code class="language-text">
+Ch15_rtc/
 
-<h3>왜 초기화 모드에 진입/해제하는 절차가 따로 있는가</h3>
-<p><code>RTC-&gt;TR</code>/<code>DR</code>은 실시간으로 계속 카운트업되는 레지스터라서, 카운트가 도는 도중에 값을 직접 쓰면 하드웨어와 충돌이 난다. 그래서 값을 설정하기 전엔 반드시 "초기화 모드"(카운터를 잠시 멈춘 상태)로 들어가야 하고, 다 설정한 뒤엔 모드를 해제해 다시 카운트를 재개시켜야 한다 — <code>RSF</code>(Register Synchronization Flag) 대기는 "방금 설정한 값이 실제로 레지스터에 반영됐다"를 확인하는 절차다.</p>
-<h2>2. 코드</h2>
-<h3>rtc_init() 흐름 요약</h3>
-<pre><code class="language-c">void rtc_init(void)
+├── Inc/rtc.h
+
+├── Src/rtc.c
+
+├── Inc/uart.h
+
+├── Src/uart.c
+
+├── Inc/systick.h
+
+├── Src/systick.c
+
+├── Src/main.c
+
+</code></pre><blockquote><p><code inline="">syscalls.c</code>, <code inline="">sysmem.c</code>, startup file, linker script, CubeIDE metadata/build output은 Ch04에서 다룬 공통 기반이므로 이 페이지에서는 반복하지 않는다. 아래에는 이 chapter 기능 구현에 직접 사용한 source/header를 전부 기록한다.</p></blockquote><h2>4. 전체 코드</h2><h3><code inline="">Inc/rtc.h</code></h3><pre><code class="language-c">#ifndef RTC_H__
+#define RTC_H__
+
+#include &lt;stdint.h&gt;
+#include "stm32f4xx.h"
+
+void rtc_init(void);
+
+uint8_t rtc_convert_bcd2dec(uint8_t value);
+
+uint32_t rtc_date_get_day(void);
+uint32_t rtc_date_get_month(void);
+uint32_t rtc_date_get_year(void);
+
+uint32_t rtc_time_get_hour(void);
+uint32_t rtc_time_get_minute(void);
+uint32_t rtc_time_get_second(void);
+
+#endif
+</code></pre><h3><code inline="">Src/rtc.c</code></h3><pre><code class="language-c">#include "rtc.h"
+
+#define PWREN            (1U &lt;&lt; 28)
+#define CR_DBP            (1U &lt;&lt; 8)
+#define CSR_LSION         (1U &lt;&lt; 0)
+#define CSR_LSIRDY        (1U &lt;&lt; 1)
+#define BDCR_BDRST        (1U &lt;&lt; 16)
+#define BDCR_RTCEN        (1U &lt;&lt; 15)
+
+#define RTC_WRITE_PROTECTION_KEY_1  ((uint8_t)0xCAU)
+#define RTC_WRITE_PROTECTION_KEY_2  ((uint8_t)0x53U)
+#define RTC_INIT_MASK      0xFFFFFFFFU
+#define ISR_INITF          (1U &lt;&lt; 6)
+#define ISR_RSF            (1U &lt;&lt; 5)
+
+#define WEEKDAY_FRIDAY     ((uint8_t)0x05U)
+#define TIME_FORMAT_PM     (1U &lt;&lt; 22)
+#define CR_FMT             (1U &lt;&lt; 6)
+
+#define RTC_ASYNCH_PREDIV  ((uint32_t)0x7F)
+#define RTC_SYNCH_PREDIV   ((uint32_t)0x00F9)
+
+static void _rtc_enable_init_mode(void)  { RTC-&gt;ISR = RTC_INIT_MASK; }
+static void _rtc_disable_init_mode(void) { RTC-&gt;ISR = (uint32_t)(~RTC_INIT_MASK); }
+static uint8_t _rtc_isActiveflag_init(void) { return (uint8_t)((RTC-&gt;ISR &amp; ISR_INITF) == ISR_INITF); }
+static uint8_t _rtc_isActiveflag_rs(void)   { return (uint8_t)((RTC-&gt;ISR &amp; ISR_RSF) == ISR_RSF); }
+
+static uint8_t rtc_init_seq(void)
+{
+    _rtc_enable_init_mode();
+    while (_rtc_isActiveflag_init() != 1U) {}
+    return 1U;
+}
+
+static uint8_t wait_for_synchro(void)
+{
+    RTC-&gt;ISR &amp;= ~ISR_RSF;
+    while (_rtc_isActiveflag_rs() != 1U) {}
+    return 1U;
+}
+
+static uint8_t exit_init_seq(void)
+{
+    _rtc_disable_init_mode();
+    return wait_for_synchro();
+}
+
+static void rtc_date_config(uint32_t WeekDay, uint32_t Day, uint32_t Month, uint32_t Year)
+{
+    uint32_t temp;
+    temp = (WeekDay &lt;&lt; RTC_DR_WDU_Pos) |
+           (((Year  &amp; 0xF0U) &lt;&lt; (RTC_DR_YT_Pos - 4U)) | ((Year  &amp; 0x0FU) &lt;&lt; RTC_DR_YU_Pos)) |
+           (((Month &amp; 0xF0U) &lt;&lt; (RTC_DR_MT_Pos - 4U)) | ((Month &amp; 0x0FU) &lt;&lt; RTC_DR_MU_Pos)) |
+           (((Day   &amp; 0xF0U) &lt;&lt; (RTC_DR_DT_Pos - 4U)) | ((Day   &amp; 0x0FU) &lt;&lt; RTC_DR_DU_Pos));
+    MODIFY_REG(RTC-&gt;DR,
+               (RTC_DR_WDU | RTC_DR_MT | RTC_DR_MU | RTC_DR_DT | RTC_DR_DU | RTC_DR_YT | RTC_DR_YU),
+               temp);
+}
+
+static void rtc_time_config(uint32_t Format12_24, uint32_t Hours, uint32_t Minutes, uint32_t Seconds)
+{
+    uint32_t temp;
+    temp = Format12_24 |
+           (((Hours   &amp; 0xF0U) &lt;&lt; (RTC_TR_HT_Pos  - 4U)) | ((Hours   &amp; 0x0FU) &lt;&lt; RTC_TR_HU_Pos)) |
+           (((Minutes &amp; 0xF0U) &lt;&lt; (RTC_TR_MNT_Pos - 4U)) | ((Minutes &amp; 0x0FU) &lt;&lt; RTC_TR_MNU_Pos)) |
+           (((Seconds &amp; 0xF0U) &lt;&lt; (RTC_TR_ST_Pos  - 4U)) | ((Seconds &amp; 0x0FU) &lt;&lt; RTC_TR_SU_Pos));
+    MODIFY_REG(RTC-&gt;TR,
+               (RTC_TR_PM | RTC_TR_HT | RTC_TR_HU | RTC_TR_MNT | RTC_TR_MNU | RTC_TR_ST | RTC_TR_SU),
+               temp);
+}
+
+static void rtc_set_asynch_prescaler(uint32_t AsynchPrescaler)
+{
+    MODIFY_REG(RTC-&gt;PRER, RTC_PRER_PREDIV_A, AsynchPrescaler &lt;&lt; RTC_PRER_PREDIV_A_Pos);
+}
+
+static void rtc_set_synch_prescaler(uint32_t SynchPrescaler)
+{
+    MODIFY_REG(RTC-&gt;PRER, RTC_PRER_PREDIV_S, SynchPrescaler);
+}
+
+void rtc_init(void)
 {
     RCC-&gt;APB1ENR |= PWREN;
-    PWR-&gt;CR |= CR_DBP;                 /* 백업 도메인 접근 허용 */
+    PWR-&gt;CR |= CR_DBP;
 
     RCC-&gt;CSR |= CSR_LSION;
-    while ((RCC-&gt;CSR &amp; CSR_LSIRDY) != CSR_LSIRDY) {}  /* LSI 준비 대기 */
+    while ((RCC-&gt;CSR &amp; CSR_LSIRDY) != CSR_LSIRDY) {}
 
-    RCC-&gt;BDCR |= BDCR_BDRST;           /* 백업 도메인 리셋 */
+    RCC-&gt;BDCR |= BDCR_BDRST;
     RCC-&gt;BDCR &amp;= ~BDCR_BDRST;
 
-    RCC-&gt;BDCR &amp;= ~(1U &lt;&lt; 8);           /* RTCSEL = 10 (LSI) */
+    RCC-&gt;BDCR &amp;= ~(1U &lt;&lt; 8);
     RCC-&gt;BDCR |= (1U &lt;&lt; 9);
+
     RCC-&gt;BDCR |= BDCR_RTCEN;
 
-    RTC-&gt;WPR = RTC_WRITE_PROTECTION_KEY_1;  /* 0xCA */
-    RTC-&gt;WPR = RTC_WRITE_PROTECTION_KEY_2;  /* 0x53 */
+    RTC-&gt;WPR = RTC_WRITE_PROTECTION_KEY_1;
+    RTC-&gt;WPR = RTC_WRITE_PROTECTION_KEY_2;
 
-    rtc_init_seq();                    /* 초기화 모드 진입 */
+    if (rtc_init_seq() != 1U) { /* 실패 처리 생략 */ }
 
+    /* 원하는 초기 날짜/시간으로 바꿔도 됨 (BCD로 지정) */
     rtc_date_config(WEEKDAY_FRIDAY, 0x19, 0x09, 0x26);
     rtc_time_config(TIME_FORMAT_PM, 0x11, 0x59, 0x55);
-    RTC-&gt;CR |= CR_FMT;                 /* 24시간제 */
+
+    RTC-&gt;CR |= CR_FMT;
 
     rtc_set_asynch_prescaler(RTC_ASYNCH_PREDIV);
     rtc_set_synch_prescaler(RTC_SYNCH_PREDIV);
 
-    exit_init_seq();                   /* 초기화 모드 해제 + 동기화 대기 */
-    RTC-&gt;WPR = 0xFF;                   /* 쓰기 보호 재활성화 */
+    exit_init_seq();
+
+    RTC-&gt;WPR = 0xFF;
 }
 
 uint8_t rtc_convert_bcd2dec(uint8_t value)
 {
     return (uint8_t)(((value &gt;&gt; 4U) * 10U) + (value &amp; 0x0FU));
 }
-</code></pre>
-<h3>main.c</h3>
-<pre><code class="language-c">int main(void)
+
+uint32_t rtc_time_get_hour(void)   { return ((RTC-&gt;TR &amp; (RTC_TR_HT | RTC_TR_HU)) &gt;&gt; RTC_TR_HU_Pos); }
+uint32_t rtc_time_get_minute(void) { return ((RTC-&gt;TR &amp; (RTC_TR_MNT | RTC_TR_MNU)) &gt;&gt; RTC_TR_MNU_Pos); }
+uint32_t rtc_time_get_second(void) { return ((RTC-&gt;TR &amp; (RTC_TR_ST | RTC_TR_SU)) &gt;&gt; RTC_TR_SU_Pos); }
+
+uint32_t rtc_date_get_day(void)    { return ((RTC-&gt;DR &amp; (RTC_DR_DT | RTC_DR_DU)) &gt;&gt; RTC_DR_DU_Pos); }
+uint32_t rtc_date_get_month(void)  { return ((RTC-&gt;DR &amp; (RTC_DR_MT | RTC_DR_MU)) &gt;&gt; RTC_DR_MU_Pos); }
+uint32_t rtc_date_get_year(void)   { return ((RTC-&gt;DR &amp; (RTC_DR_YT | RTC_DR_YU)) &gt;&gt; RTC_DR_YU_Pos); }
+</code></pre><h3><code inline="">Inc/uart.h</code></h3><pre><code class="language-c">#ifndef __UART_H__
+#define __UART_H__
+
+#include "stm32f4xx.h"
+
+void uart_init(void);
+void uart_write_string(const char *s);
+int __io_putchar(int ch);
+
+#endif
+</code></pre><h3><code inline="">Src/uart.c</code></h3><pre><code class="language-c">#include &lt;stdint.h&gt;
+#include "uart.h"
+
+#define GPIODEN    (1U &lt;&lt; 3)
+#define USART3EN   (1U &lt;&lt; 18)
+
+#define DBG_UART_BAUDRATE 115200U
+#define SYS_FREQ           16000000U
+#define APB1_CLK           SYS_FREQ
+
+#define CR1_TE   (1U &lt;&lt; 3)
+#define CR1_UE   (1U &lt;&lt; 13)
+#define SR_TXE   (1U &lt;&lt; 7)
+
+static void uart_write(int ch);
+static uint16_t compute_uart_bd(uint32_t periph_clk, uint32_t baudrate);
+static void uart_set_baudrate(uint32_t periph_clk, uint32_t baudrate);
+
+int __io_putchar(int ch)
+{
+    uart_write(ch);
+    return ch;
+}
+
+void uart_init(void)
+{
+    RCC-&gt;AHB1ENR |= GPIODEN;
+
+    GPIOD-&gt;MODER &amp;= ~(0x3UL &lt;&lt; (8 * 2));
+    GPIOD-&gt;MODER |=  (0x2UL &lt;&lt; (8 * 2));
+    GPIOD-&gt;MODER &amp;= ~(0x3UL &lt;&lt; (9 * 2));
+    GPIOD-&gt;MODER |=  (0x2UL &lt;&lt; (9 * 2));
+
+    GPIOD-&gt;AFR[1] &amp;= ~(0xFUL &lt;&lt; 0);
+    GPIOD-&gt;AFR[1] |=  (0x7UL &lt;&lt; 0);   /* PD8 -&gt; AF7 (USART3_TX) */
+    GPIOD-&gt;AFR[1] &amp;= ~(0xFUL &lt;&lt; 4);
+    GPIOD-&gt;AFR[1] |=  (0x7UL &lt;&lt; 4);   /* PD9 -&gt; AF7 (USART3_RX) */
+
+    RCC-&gt;APB1ENR |= USART3EN;
+
+    uart_set_baudrate(APB1_CLK, DBG_UART_BAUDRATE);
+
+    USART3-&gt;CR1 = CR1_TE;
+    USART3-&gt;CR1 |= CR1_UE;
+}
+
+static void uart_write(int ch)
+{
+    while (!(USART3-&gt;SR &amp; SR_TXE)) { }
+    USART3-&gt;DR = (ch &amp; 0xFF);
+}
+
+void uart_write_string(const char *s)
+{
+    while (*s) uart_write((int)*s++);
+}
+
+static uint16_t compute_uart_bd(uint32_t periph_clk, uint32_t baudrate)
+{
+    return (uint16_t)((periph_clk + (baudrate / 2U)) / baudrate);
+}
+
+static void uart_set_baudrate(uint32_t periph_clk, uint32_t baudrate)
+{
+    USART3-&gt;BRR = compute_uart_bd(periph_clk, baudrate);
+}
+</code></pre><h3><code inline="">Inc/systick.h</code></h3><pre><code class="language-c">#ifndef SYSTICK_H_
+#define SYSTICK_H_
+
+#include &lt;stdint.h&gt;
+#include "stm32f4xx.h"
+
+void systick_msec_delay(uint32_t delay);
+
+#endif /* SYSTICK_H_ */
+</code></pre><h3><code inline="">Src/systick.c</code></h3><pre><code class="language-c">#include "systick.h"
+
+#define CTRL_ENABLE     (1UL &lt;&lt; 0)
+#define CTRL_CLKSRC     (1UL &lt;&lt; 2)
+#define CTRL_COUNTFLAG  (1UL &lt;&lt; 16)
+
+/* 코어클럭 16MHz(기본 HSI) 기준 1ms당 클럭 사이클 수 */
+#define ONE_MSEC_LOAD   16000UL
+
+void systick_msec_delay(uint32_t delay)
+{
+    SysTick-&gt;LOAD = ONE_MSEC_LOAD - 1UL;
+    SysTick-&gt;VAL  = 0UL;
+    SysTick-&gt;CTRL = CTRL_CLKSRC;
+    SysTick-&gt;CTRL |= CTRL_ENABLE;
+
+    for (uint32_t i = 0; i &lt; delay; i++)
+    {
+        while ((SysTick-&gt;CTRL &amp; CTRL_COUNTFLAG) == 0UL) { }
+    }
+
+    SysTick-&gt;CTRL = 0UL;
+}
+</code></pre><h3><code inline="">Src/main.c</code></h3><pre><code class="language-c">#include &lt;stdio.h&gt;
+#include "rtc.h"
+
+extern void uart_init(void);
+void systick_msec_delay(uint32_t delay);
+
+static void display_rtc_calendar(void)
+{
+    uint8_t hh = rtc_convert_bcd2dec((uint8_t)rtc_time_get_hour());
+    uint8_t mm = rtc_convert_bcd2dec((uint8_t)rtc_time_get_minute());
+    uint8_t ss = rtc_convert_bcd2dec((uint8_t)rtc_time_get_second());
+    uint8_t mon = rtc_convert_bcd2dec((uint8_t)rtc_date_get_month());
+    uint8_t day = rtc_convert_bcd2dec((uint8_t)rtc_date_get_day());
+    uint8_t yy  = rtc_convert_bcd2dec((uint8_t)rtc_date_get_year());
+
+    printf("Time : %02d:%02d:%02d  Date : %02d-%02d-20%02d\r\n",
+           hh, mm, ss, mon, day, yy);
+}
+
+int main(void)
 {
     uart_init();
     rtc_init();
@@ -82,23 +368,10 @@ uint8_t rtc_convert_bcd2dec(uint8_t value)
         systick_msec_delay(1000);
     }
 }
-</code></pre>
-<h2>3. 코드 설명 — "왜 이렇게 쓰는가"</h2>
-<p><strong>왜 <code>RTC-&gt;WPR</code>에 <code>0xCA</code>, <code>0x53</code> 두 개의 "매직 넘버"를 순서대로 써야 하는가?</strong> 이건 하드웨어가 정한 키 시퀀스다. RTC 레지스터는 실수로 잘못 쓰면 시계가 완전히 틀어지는 민감한 영역이라, ST가 "의도적으로 두 개의 정확한 값을 정확한 순서로 쓴 경우에만" 잠금을 풀도록 설계해뒀다 — 랜덤한 버그로 인해 실수로 RTC 레지스터에 값이 써지는 걸 방지하는 하드웨어 차원의 안전장치다. [[Bare-metal-C-Ch16-IWDG|Ch16(IWDG)]]의 <code>KR</code> 키 시퀀스(0xCCCC/0xAAAA/0x5555)와 같은 발상.</p>
-<p><strong>왜 시/분/초를 BCD(Binary-Coded Decimal)로 저장하는가?</strong> 이건 RTC 하드웨어의 설계 선택이다. BCD는 10진수 한 자리(0~9)를 4비트에 그대로 담는 방식이라(예: 59분 = <code>0b0101_1001</code> = <code>0x59</code>), 사람이 레지스터 값을 16진수로 봤을 때 그대로 "59"처럼 읽힌다는 장점이 있다. 대신 CPU 입장에선 일반 이진수가 아니라서 산술 연산(더하기 등)을 하려면 <code>rtc_convert_bcd2dec()</code>처럼 변환을 거쳐야 한다 — <code>(상위 4비트 * 10) + 하위 4비트</code>가 그 변환 공식이다.</p>
-<p><strong>왜 <code>rtc_date_config()</code>/<code>rtc_time_config()</code>에서 매번 read-modify-write 헬퍼를 쓰는가?</strong> <code>RTC-&gt;TR</code> 하나의 32비트 레지스터 안에 시/분/초가 각각 몇 비트씩 나눠서 들어있다(비트필드). 시만 바꾸고 싶어도 분/초 비트는 그대로 유지해야 하므로, 항상 "해당 비트필드만 지우고(clear) 새 값을 그 자리에 끼워 넣는다(OR)" 패턴을 쓴다 — Ch02부터 계속 봐온 <code>REG &amp;= ~mask; REG |= value;</code> 패턴의 다중 필드 버전이다.</p>
-<p><strong>리셋 직후 날짜가 잠깐 <code>01-01-2000</code>으로 나오는 건 왜인가?</strong> <code>RTC-&gt;DR</code>은 내부적으로 "shadow 레지스터"를 거쳐서 읽힌다. <code>exit_init_seq()</code>에서 <code>RSF</code>가 설정된 걸 확인했어도, 그 shadow 레지스터가 실제 최신 값으로 갱신되기까지 RTC 클럭 기준 한두 사이클이 더 걸릴 수 있다 — 코드 버그가 아니라 원서 예제에도 있는 하드웨어 특성이고, 몇 초 지나면 저절로 정상화된다.</p>
-<h2>4. 실습 결과</h2>
-<p>STM32CubeIDE 빌드+다운로드+런까지 실제 보드에서 확인 완료. 매초 시:분:초가 정확히 올라가고, 자정 롤오버(날짜가 09-19→09-20으로 넘어감)까지 확인.</p>
-<p>검증 결과 (<code>arm-none-eabi-size</code>): text=2260, data=0, bss=2560, 경고 없음.</p>
-<h2>5. 시험 대비 핵심 정리</h2>
-<ul>
-<li>Q. RTC가 일반 TIM과 다른 점은? → 백업 도메인에 있어서 메인 전원이 꺼져도(배터리로) 계속 동작하도록 설계됨</li>
-<li>Q. RTC 레지스터를 만지기 전에 필요한 절차는? → PWR 클럭 활성화 → DBP로 백업 도메인 접근 허용 → WPR 키 시퀀스로 쓰기 보호 해제 → 초기화 모드 진입</li>
-<li>Q. BCD로 저장하는 이유는? → 레지스터 값을 16진수로 봐도 사람이 바로 10진수처럼 읽을 수 있게 하는 하드웨어 설계</li>
-<li>Q. Asynch/Synch 프리스케일러를 나누는 이유는? → Asynch는 저전력에서도 안정적인 1차 분주, Synch는 서브초 타임스탬프용 2차 분주</li>
-</ul>
-<hr>
-<p><strong>네비게이션</strong>: 이전: [[Bare-metal-C-Ch14-EXTI|Ch14. EXTI]] · [[Bare‐metal-C-Programming|전체 목차]] · 다음: [[Bare-metal-C-Ch16-IWDG|Ch16. IWDG]]</p></body></html><!--EndFragment-->
+</code></pre><h2>5. 실습 결과</h2><p>Notion 기록 기준 실제 보드 검증 완료.</p><ul><li><p>초/분/시 증가 확인</p></li><li><p>날짜 rollover <code inline="">09-19 → 09-20</code> 확인</p></li><li><p>UART로 1초마다 calendar 출력 확인</p></li></ul><pre><code class="language-text">text = 2260 bytes
+data = 0 bytes
+bss  = 2560 bytes
+warning 없음
+</code></pre><p>Notion에는 초기화 직후 잠깐 <code inline="">01-01-2000</code>이 출력될 수 있는 현상을 RTC shadow register 동기화 특성으로 기록해두었다.</p><h2>6. 핵심 정리</h2><ul><li><p>RTC는 backup domain 접근과 write-protection 해제 절차가 필요하다.</p></li><li><p>Time/Date는 BCD field로 저장된다.</p></li><li><p>초기화 모드와 synchronization 절차를 거쳐야 한다.</p></li></ul></body></html><!--EndFragment-->
 </body>
 </html>
