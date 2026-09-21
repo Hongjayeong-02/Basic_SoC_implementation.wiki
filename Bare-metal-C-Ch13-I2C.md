@@ -1,46 +1,123 @@
 <html>
 <body>
-<!--StartFragment--><html><head></head><body><h1>Ch13. I2C (Inter-Integrated Circuit) + ADXL345 ⚠️ 센서값 미검증</h1>
-<blockquote>
-<p>[[Bare-metal-C-00-필수개념|00]] 와 [[Bare-metal-C-Ch12-SPI|Ch12. SPI]](같은 센서를 다른 프로토콜로 다시 붙이는 챕터라 비교하면서 보면 좋다)를 먼저 보면 좋다.</p>
-<p>⚠️ STM32CubeIDE로 빌드+다운로드+런까지는 실제 보드에서 확인했지만, ADXL345 I2C 센서 모듈이 없어서 <strong>DEVID/가속도 값 자체는 미검증</strong>이다. 자세한 재개 절차는 <code>docs/PENDING_TESTS.md</code> 참고.</p>
-</blockquote>
-<h2>이 챕터가 하는 일 (한 줄 요약)</h2>
-<p>Ch12와 똑같은 ADXL345 센서를, 이번엔 SPI 대신 <strong>I2C</strong>로 다시 붙인다 — 센서의 레지스터 맵은 동일하고 "통신 방식"만 바뀐다.</p>
-<h2>1. 이론</h2>
-<h3>I2C가 뭔지 — SPI와 뭐가 다른가</h3>
-<p>I2C는 선이 딱 2개(SCL=클럭, SDA=데이터)만 필요하고, 여러 장치를 한 버스에 동시에 매달 수 있다(각자 다른 7비트 주소로 구분). SPI보다 선이 적고 확장이 쉽지만, 그만큼 프로토콜(START/STOP/ACK 시퀀스)이 더 복잡하고 속도는 보통 더 느리다(여기선 100kHz Standard-mode).</p>
-<h3>이 챕터도 보드 차이가 없다</h3>
-<p>I2C1의 GPIO 매핑(PB8=SCL, PB9=SDA, AF4)과 레지스터 구성은 STM32F4 시리즈 공통이라 원서(F411)와 이 보드 사이에 차이가 없다(Ch09 TIM, Ch11 ADC, Ch12 SPI에 이은 네 번째 "차이 없음" 사례).</p>
-<h3>핵심 레지스터 (I2C1)</h3>
-
-레지스터 | 역할
+<!--StartFragment--><html><head></head><body><h1>Ch13. I2C + ADXL345</h1><blockquote><p><strong>한 줄 요약</strong>: I2C1을 100 kHz Standard-mode로 구성하고 ADXL345 register를 byte/burst 방식으로 읽고 쓴다.</p></blockquote><h2>1. 핵심 이론</h2><p>I2C는 <code inline="">SCL</code>과 <code inline="">SDA</code> 두 선을 여러 device가 공유하고 7-bit slave address로 장치를 구분하는 synchronous serial bus다.</p><h3>사용 핀</h3>
+기능 | Pin
 -- | --
-I2C1->CR1 | PE(활성화), START/STOP, ACK(수신 ACK 여부), SWRST
-I2C1->CR2 | FREQ[5:0]: APB1 클럭 주파수를 MHz로 알려줌(16 고정)
-I2C1->CCR | SCL 주기를 결정하는 클럭 분주비
-I2C1->TRISE | 최대 rise time 제한값
-I2C1->SR1 | SB(START 생성됨), ADDR(주소 전송 완료), BTF, RXNE/TXE
-I2C1->SR2 | BUSY. ADDR 클리어는 SR1을 읽은 뒤 SR2까지 읽어야 함
-I2C1->DR | 송/수신 데이터 레지스터
+I2C1 SCL | PB8 / AF4
+I2C1 SDA | PB9 / AF4
 
+<p>I2C line은 open-drain 방식으로 설정되어 있다.</p><h3>100 kHz 설정</h3><p>Notion 기록의 16 MHz APB1 기준:</p><pre><code class="language-text">CCR   = 80
+TRISE = 17
+</code></pre><h3>기본 transaction</h3><pre><code class="language-text">START
+  ↓
+Slave Address + W
+  ↓
+Register Address
+  ↓
+Repeated START
+  ↓
+Slave Address + R
+  ↓
+Data
+  ↓
+NACK / STOP
+</code></pre><h3>ADDR clear sequence</h3><p>STM32 I2C에서는 <code inline="">ADDR</code> flag를 clear하기 위해:</p><pre><code class="language-c">(void)I2C1-&gt;SR1;
+(void)I2C1-&gt;SR2;
+</code></pre><p>순서로 두 register를 읽는다.</p><h3>마지막 byte 수신</h3><p>마지막 byte를 받기 전에 ACK를 내리고 STOP을 준비한다. 이는 마지막 byte 이후 더 이상 data를 요구하지 않는다는 것을 hardware에 미리 알려주기 위한 sequence다.</p><h2>2. 동작 흐름</h2><pre><code class="language-text">PB8/PB9 → AF4 + Open Drain
+             │
+             ▼
+          I2C1 init
+             │
+             ▼
+         100 kHz 설정
+             │
+             ▼
+       ADXL345 configure
+             │
+             ▼
+       Register Address
+             │
+       Repeated START
+             │
+             ▼
+          Burst Read
+             │
+             ▼
+       X/Y/Z → printf
+</code></pre><h2>3. 실제 프로젝트 구조</h2><pre><code class="language-text">
+Ch13_i2c/
 
-<h3>100kHz 계산 (HSI 16MHz 기준)</h3>
-<pre><code class="language-text">CCR   = (1/100kHz) / 2 / (1/16MHz) = 80
-TRISE = 1000ns / (1/16MHz) + 1 = 17
-</code></pre>
-<h3>I2C 트랜잭션 흐름 (필수 암기)</h3>
-<ol>
-<li><strong>START</strong>: <code>CR1|=START</code> → <code>SB</code> 대기</li>
-<li><strong>주소 전송</strong>: <code>DR</code>에 <code>(7비트주소&lt;&lt;1)|R/W</code> 씀 → <code>ADDR</code> 대기 → <strong>SR1 읽고 SR2도 읽어야</strong> ADDR 클리어됨(순서 중요!)</li>
-<li><strong>송신</strong>: <code>TXE</code> 대기 후 <code>DR</code>에 씀, 마지막 바이트는 <code>BTF</code>까지 대기</li>
-<li><strong>수신</strong>: <code>RXNE</code> 대기 후 <code>DR</code> 읽기. 마지막 바이트 받기 <em>전에</em> <code>ACK</code>를 0으로 내려서 NACK 예약 + <code>STOP</code> 예약</li>
-<li><strong>레지스터 읽기</strong>: Write로 서브주소 전송 → Repeated START로 Read 전환 → 데이터 수신 → STOP</li>
-</ol>
-<h2>2. 코드</h2>
-<h3>i2c.c (핵심 함수들)</h3>
-<pre><code class="language-c">#define I2C_100KHZ            80U
+├── Inc/i2c.h
+
+├── Src/i2c.c
+
+├── Inc/adxl345.h
+
+├── Src/adxl345.c
+
+├── Inc/uart.h
+
+├── Src/uart.c
+
+├── Inc/systick.h
+
+├── Src/systick.c
+
+├── Src/main.c
+
+</code></pre><blockquote><p><code inline="">syscalls.c</code>, <code inline="">sysmem.c</code>, startup file, linker script, CubeIDE metadata/build output은 Ch04에서 다룬 공통 기반이므로 이 페이지에서는 반복하지 않는다. 아래에는 이 chapter 기능 구현에 직접 사용한 source/header를 전부 기록한다.</p></blockquote><h2>4. 전체 코드</h2><h3><code inline="">Inc/i2c.h</code></h3><pre><code class="language-c">#ifndef I2C_H
+#define I2C_H
+
+#include &lt;stdint.h&gt;
+#include "stm32f4xx.h"
+
+void i2c1_init(void);
+void i2c1_byte_read(uint8_t saddr, uint8_t maddr, uint8_t *data);
+void i2c1_burst_read(uint8_t saddr, uint8_t maddr, uint8_t n, uint8_t *data);
+void i2c1_burst_write(uint8_t saddr, uint8_t maddr, uint8_t n, uint8_t *data);
+
+#endif
+</code></pre><h3><code inline="">Src/i2c.c</code></h3><pre><code class="language-c">#include "i2c.h"
+
+#define GPIOBEN   (1U &lt;&lt; 1)
+#define I2C1EN    (1U &lt;&lt; 21)
+#define SR1_SB    (1U &lt;&lt; 0)
+#define SR1_ADDR  (1U &lt;&lt; 1)
+#define SR1_BTF   (1U &lt;&lt; 2)
+#define SR1_RXNE  (1U &lt;&lt; 6)
+#define SR1_TXE   (1U &lt;&lt; 7)
+#define SR2_BUSY  (1U &lt;&lt; 1)
+#define CR1_START (1U &lt;&lt; 8)
+#define CR1_STOP  (1U &lt;&lt; 9)
+#define CR1_ACK   (1U &lt;&lt; 10)
+#define CR1_SWRST (1U &lt;&lt; 15)
+#define CR1_PE    (1U &lt;&lt; 0)
+#define CR2_FREQ_16MHZ (16U &lt;&lt; 0)
+#define I2C_100KHZ         80U
 #define SD_MODE_MAX_RISE_TIME 17U
+
+static void i2c1_gpio_init(void)
+{
+    RCC-&gt;AHB1ENR |= GPIOBEN;
+
+    GPIOB-&gt;MODER &amp;= ~(0x3UL &lt;&lt; (8 * 2));
+    GPIOB-&gt;MODER |=  (0x2UL &lt;&lt; (8 * 2));
+    GPIOB-&gt;MODER &amp;= ~(0x3UL &lt;&lt; (9 * 2));
+    GPIOB-&gt;MODER |=  (0x2UL &lt;&lt; (9 * 2));
+
+    GPIOB-&gt;OTYPER |= (1UL &lt;&lt; 8);
+    GPIOB-&gt;OTYPER |= (1UL &lt;&lt; 9);
+
+    GPIOB-&gt;PUPDR &amp;= ~(0x3UL &lt;&lt; (8 * 2));
+    GPIOB-&gt;PUPDR |=  (0x1UL &lt;&lt; (8 * 2));
+    GPIOB-&gt;PUPDR &amp;= ~(0x3UL &lt;&lt; (9 * 2));
+    GPIOB-&gt;PUPDR |=  (0x1UL &lt;&lt; (9 * 2));
+
+    GPIOB-&gt;AFR[1] &amp;= ~(0xFUL &lt;&lt; 0);
+    GPIOB-&gt;AFR[1] |=  (0x4UL &lt;&lt; 0);
+    GPIOB-&gt;AFR[1] &amp;= ~(0xFUL &lt;&lt; 4);
+    GPIOB-&gt;AFR[1] |=  (0x4UL &lt;&lt; 4);
+}
 
 void i2c1_init(void)
 {
@@ -65,11 +142,24 @@ static void i2c1_start(uint8_t saddr, uint8_t rw)
     I2C1-&gt;CR1 |= CR1_START;
     while (!(I2C1-&gt;SR1 &amp; SR1_SB)) {}
 
-    I2C1-&gt;DR = rw ? (uint8_t)((saddr &lt;&lt; 1) | 1U)
-                  : (uint8_t)(saddr &lt;&lt; 1);
+    if (rw == 1U) I2C1-&gt;DR = (uint8_t)((saddr &lt;&lt; 1) | 1U);
+    else          I2C1-&gt;DR = (uint8_t)(saddr &lt;&lt; 1);
+
     while (!(I2C1-&gt;SR1 &amp; SR1_ADDR)) {}
     (void)I2C1-&gt;SR1;
-    (void)I2C1-&gt;SR2;  /* ADDR 클리어: 반드시 SR1 -&gt; SR2 순서 */
+    (void)I2C1-&gt;SR2;
+}
+
+static void i2c1_write_byte(uint8_t data)
+{
+    while (!(I2C1-&gt;SR1 &amp; SR1_TXE)) {}
+    I2C1-&gt;DR = data;
+    while (!(I2C1-&gt;SR1 &amp; SR1_BTF)) {}
+}
+
+static void i2c1_stop(void)
+{
+    I2C1-&gt;CR1 |= CR1_STOP;
 }
 
 void i2c1_byte_read(uint8_t saddr, uint8_t maddr, uint8_t *data)
@@ -77,12 +167,12 @@ void i2c1_byte_read(uint8_t saddr, uint8_t maddr, uint8_t *data)
     i2c1_start(saddr, 0U);
     i2c1_write_byte(maddr);
 
-    I2C1-&gt;CR1 |= CR1_START;           /* Repeated START */
+    I2C1-&gt;CR1 |= CR1_START;
     while (!(I2C1-&gt;SR1 &amp; SR1_SB)) {}
     I2C1-&gt;DR = (uint8_t)((saddr &lt;&lt; 1) | 1U);
     while (!(I2C1-&gt;SR1 &amp; SR1_ADDR)) {}
 
-    I2C1-&gt;CR1 &amp;= ~CR1_ACK;   /* 유일한(=마지막) 바이트라 NACK 예약 */
+    I2C1-&gt;CR1 &amp;= ~CR1_ACK;
     (void)I2C1-&gt;SR1;
     (void)I2C1-&gt;SR2;
     i2c1_stop();
@@ -90,24 +180,237 @@ void i2c1_byte_read(uint8_t saddr, uint8_t maddr, uint8_t *data)
     while (!(I2C1-&gt;SR1 &amp; SR1_RXNE)) {}
     *data = (uint8_t)I2C1-&gt;DR;
 }
-</code></pre>
-<h2>3. 코드 설명 — "왜 이렇게 쓰는가"</h2>
-<p><strong>왜 <code>ADDR</code> 플래그를 클리어하려면 SR1만이 아니라 SR2까지 읽어야 하는가?</strong> 이건 STM32 I2C 하드웨어의 정해진 규칙이다. <code>ADDR</code> 비트는 "SR1을 읽은 다음 SR2를 읽는" 두 단계 시퀀스가 완료돼야 자동으로 0으로 내려간다(하드웨어가 그렇게 설계됨). 이 순서를 안 지키면(SR2를 안 읽으면) <code>ADDR</code>이 계속 1로 남아서 다음 단계로 못 넘어가고 코드가 멈춘 것처럼 보인다 — I2C 디버깅에서 가장 흔한 함정 중 하나다. 코드에서 <code>(void)I2C1-&gt;SR2;</code>처럼 값을 버리면서까지 읽는 이유가 바로 이 부작용(플래그 클리어) 때문이다.</p>
-<p><strong>왜 마지막 바이트를 받기 <em>전에</em> <code>ACK</code>를 내리고 <code>STOP</code>을 미리 예약하는가?</strong> I2C 프로토콜에서 마스터는 슬레이브에게서 바이트를 받을 때마다 "ACK(더 줘)" 또는 "NACK(그만 줘)"로 응답한다. <strong>문제는 타이밍이다</strong> — 이미 받은 바이트를 CPU가 처리하는 동안 다음 바이트가 이미 들어오고 있을 수 있어서, "이 바이트가 마지막이다"라는 걸 미리(한 바이트 앞서서) 하드웨어에 알려줘야 한다. 그래서 마지막 바이트를 실제로 읽기 전에 <code>ACK=0</code>(다음엔 NACK 보내라)과 <code>STOP</code>(통신 끝내라)을 미리 세팅해두는 것 — 이 "한 박자 미리 예약"이 I2C 코드에서 제일 헷갈리는 부분이다.</p>
-<p><strong>왜 <code>i2c1_byte_read()</code>는 START를 두 번 하는가(START → 주소 write → 다시 START)?</strong> 이걸 "Repeated START"라고 한다. I2C로 특정 레지스터 값을 읽으려면 ①먼저 "어느 레지스터를 읽을지"(서브주소, maddr)를 슬레이브에게 Write 모드로 알려주고, ②그다음 Read 모드로 전환해서 실제 값을 받아야 한다. 이 두 단계 사이에 STOP을 하지 않고 바로 START를 다시 보내는 이유는, STOP을 하면 버스를 놓아버려서 다른 마스터가 끼어들 수 있는데 Repeated START는 "이 트랜잭션은 아직 안 끝났다"는 걸 유지한 채로 방향만 바꾸는 방법이기 때문이다 — 원자적인(atomic) "레지스터 지정+읽기" 동작을 보장한다.</p>
-<p><strong>Ch12(SPI)와 비교하면 뭐가 근본적으로 다른가?</strong> ADXL345 센서 자체의 레지스터 맵(<code>DEVID</code>, <code>DATA_FORMAT</code>, <code>POWER_CTL</code>, <code>DATA_START</code> 등)은 SPI든 I2C든 완전히 동일하다 — 바뀐 건 오직 "그 레지스터에 어떻게 접근하는가"라는 통신 계층뿐이다. SPI는 CS로 슬레이브를 고르고 주소 상위 비트로 R/W를 표시하는 반면, I2C는 7비트 주소(<code>0x53</code>)와 START/STOP 시퀀스로 슬레이브를 고른다. 이 구분(센서의 논리적 레지스터 맵 vs 통신 프로토콜)을 이해하면 같은 센서를 다른 버스로 옮길 때 뭘 바꿔야 하는지가 명확해진다.</p>
-<h2>4. 실습 결과</h2>
-<p>STM32CubeIDE 빌드+다운로드+런까지 실제 보드에서 확인 완료. 센서 미연결 상태라 DEVID/가속도 값 자체는 미검증 (ACK 대기 루프에서 실제로는 NACK/무응답 상황이지만 실행 자체는 확인됨).</p>
-<p>검증 결과 (<code>arm-none-eabi-size</code>): text=2632, data=0, bss=2560, 경고 없음.</p>
-<h2>5. 시험 대비 핵심 정리</h2>
-<ul>
-<li>Q. I2C가 SPI보다 선이 적은 이유는? → SCL/SDA 2선으로 여러 슬레이브를 주소로 구분해서 공유하기 때문(SPI는 슬레이브마다 CS선 추가 필요)</li>
-<li>Q. ADDR 플래그 클리어에 SR1과 SR2를 둘 다 읽어야 하는 이유는? → STM32 I2C 하드웨어가 정한 규칙(두 레지스터를 순서대로 읽어야 자동 클리어됨)</li>
-<li>Q. 마지막 수신 바이트 전에 ACK를 내리는 이유는? → ACK/NACK 응답은 다음 바이트가 오기 전에 미리 예약해야 하는 타이밍 제약 때문</li>
-<li>Q. Repeated START를 쓰는 이유는? → STOP으로 버스를 놓지 않고 방향(Write→Read)만 바꿔서 레지스터 지정+읽기를 원자적으로 수행하기 위해</li>
-<li>Q. Ch12(SPI)와 이 챕터에서 안 바뀐 것은? → ADXL345 센서 자체의 레지스터 맵(DEVID, DATA_FORMAT 등)</li>
-</ul>
-<hr>
-<p><strong>네비게이션</strong>: 이전: [[Bare-metal-C-Ch12-SPI|Ch12. SPI]] · [[Bare‐metal-C-Programming|전체 목차]] · 다음: [[Bare-metal-C-Ch14-EXTI|Ch14. EXTI]]</p></body></html><!--EndFragment-->
+
+void i2c1_burst_read(uint8_t saddr, uint8_t maddr, uint8_t n, uint8_t *data)
+{
+    uint8_t i;
+
+    i2c1_start(saddr, 0U);
+    i2c1_write_byte(maddr);
+
+    I2C1-&gt;CR1 |= CR1_START;
+    while (!(I2C1-&gt;SR1 &amp; SR1_SB)) {}
+    I2C1-&gt;DR = (uint8_t)((saddr &lt;&lt; 1) | 1U);
+    while (!(I2C1-&gt;SR1 &amp; SR1_ADDR)) {}
+
+    I2C1-&gt;CR1 |= CR1_ACK;
+    (void)I2C1-&gt;SR1;
+    (void)I2C1-&gt;SR2;
+
+    for (i = 0; i &lt; n; i++)
+    {
+        if (i == (n - 1U))
+        {
+            I2C1-&gt;CR1 &amp;= ~CR1_ACK;
+            i2c1_stop();
+        }
+        while (!(I2C1-&gt;SR1 &amp; SR1_RXNE)) {}
+        data[i] = (uint8_t)I2C1-&gt;DR;
+    }
+}
+
+void i2c1_burst_write(uint8_t saddr, uint8_t maddr, uint8_t n, uint8_t *data)
+{
+    uint8_t i;
+
+    i2c1_start(saddr, 0U);
+    i2c1_write_byte(maddr);
+
+    for (i = 0; i &lt; n; i++) i2c1_write_byte(data[i]);
+
+    i2c1_stop();
+}
+</code></pre><h3><code inline="">Inc/adxl345.h</code></h3><pre><code class="language-c">#ifndef ADXL345_H_
+#define ADXL345_H_
+
+#include &lt;stdint.h&gt;
+#include "i2c.h"
+
+#define ADXL345_DEVICE_ADDR       0x53U
+
+#define ADXL345_REG_DEVID         0x00U
+#define ADXL345_REG_DATA_FORMAT   0x31U
+#define ADXL345_REG_POWER_CTL     0x2DU
+#define ADXL345_REG_DATA_START    0x32U
+
+#define ADXL345_RANGE_4G          0x01U
+#define ADXL345_RESET             0x00U
+#define ADXL345_MEASURE_BIT       0x08U
+
+void adxl_init(void);
+void adxl_read(uint8_t address, uint8_t *rxdata);
+void adxl_read_values(uint8_t *rxdata6);
+void adxl_write(uint8_t address, uint8_t value);
+
+#endif
+</code></pre><h3><code inline="">Src/adxl345.c</code></h3><pre><code class="language-c">#include "adxl345.h"
+
+void adxl_init(void)
+{
+    i2c1_init();
+    adxl_write(ADXL345_REG_DATA_FORMAT, ADXL345_RANGE_4G);
+    adxl_write(ADXL345_REG_POWER_CTL, ADXL345_RESET);
+    adxl_write(ADXL345_REG_POWER_CTL, ADXL345_MEASURE_BIT);
+}
+
+void adxl_read(uint8_t address, uint8_t *rxdata)
+{
+    i2c1_byte_read(ADXL345_DEVICE_ADDR, address, rxdata);
+}
+
+void adxl_read_values(uint8_t *rxdata6)
+{
+    i2c1_burst_read(ADXL345_DEVICE_ADDR, ADXL345_REG_DATA_START, 6U, rxdata6);
+}
+
+void adxl_write(uint8_t address, uint8_t value)
+{
+    i2c1_burst_write(ADXL345_DEVICE_ADDR, address, 1U, &amp;value);
+}
+</code></pre><h3><code inline="">Inc/uart.h</code></h3><pre><code class="language-c">#ifndef __UART_H__
+#define __UART_H__
+
+#include "stm32f4xx.h"
+
+void uart_init(void);
+void uart_write_string(const char *s);
+int __io_putchar(int ch);
+
+#endif
+</code></pre><h3><code inline="">Src/uart.c</code></h3><pre><code class="language-c">#include &lt;stdint.h&gt;
+#include "uart.h"
+
+#define GPIODEN    (1U &lt;&lt; 3)
+#define USART3EN   (1U &lt;&lt; 18)
+
+#define DBG_UART_BAUDRATE 115200U
+#define SYS_FREQ           16000000U
+#define APB1_CLK           SYS_FREQ
+
+#define CR1_TE   (1U &lt;&lt; 3)
+#define CR1_UE   (1U &lt;&lt; 13)
+#define SR_TXE   (1U &lt;&lt; 7)
+
+static void uart_write(int ch);
+static uint16_t compute_uart_bd(uint32_t periph_clk, uint32_t baudrate);
+static void uart_set_baudrate(uint32_t periph_clk, uint32_t baudrate);
+
+int __io_putchar(int ch)
+{
+    uart_write(ch);
+    return ch;
+}
+
+void uart_init(void)
+{
+    RCC-&gt;AHB1ENR |= GPIODEN;
+
+    GPIOD-&gt;MODER &amp;= ~(0x3UL &lt;&lt; (8 * 2));
+    GPIOD-&gt;MODER |=  (0x2UL &lt;&lt; (8 * 2));
+    GPIOD-&gt;MODER &amp;= ~(0x3UL &lt;&lt; (9 * 2));
+    GPIOD-&gt;MODER |=  (0x2UL &lt;&lt; (9 * 2));
+
+    GPIOD-&gt;AFR[1] &amp;= ~(0xFUL &lt;&lt; 0);
+    GPIOD-&gt;AFR[1] |=  (0x7UL &lt;&lt; 0);   /* PD8 -&gt; AF7 (USART3_TX) */
+    GPIOD-&gt;AFR[1] &amp;= ~(0xFUL &lt;&lt; 4);
+    GPIOD-&gt;AFR[1] |=  (0x7UL &lt;&lt; 4);   /* PD9 -&gt; AF7 (USART3_RX) */
+
+    RCC-&gt;APB1ENR |= USART3EN;
+
+    uart_set_baudrate(APB1_CLK, DBG_UART_BAUDRATE);
+
+    USART3-&gt;CR1 = CR1_TE;
+    USART3-&gt;CR1 |= CR1_UE;
+}
+
+static void uart_write(int ch)
+{
+    while (!(USART3-&gt;SR &amp; SR_TXE)) { }
+    USART3-&gt;DR = (ch &amp; 0xFF);
+}
+
+void uart_write_string(const char *s)
+{
+    while (*s) uart_write((int)*s++);
+}
+
+static uint16_t compute_uart_bd(uint32_t periph_clk, uint32_t baudrate)
+{
+    return (uint16_t)((periph_clk + (baudrate / 2U)) / baudrate);
+}
+
+static void uart_set_baudrate(uint32_t periph_clk, uint32_t baudrate)
+{
+    USART3-&gt;BRR = compute_uart_bd(periph_clk, baudrate);
+}
+</code></pre><h3><code inline="">Inc/systick.h</code></h3><pre><code class="language-c">#ifndef SYSTICK_H_
+#define SYSTICK_H_
+
+#include &lt;stdint.h&gt;
+#include "stm32f4xx.h"
+
+void systick_msec_delay(uint32_t delay);
+
+#endif /* SYSTICK_H_ */
+</code></pre><h3><code inline="">Src/systick.c</code></h3><pre><code class="language-c">#include "systick.h"
+
+#define CTRL_ENABLE     (1UL &lt;&lt; 0)
+#define CTRL_CLKSRC     (1UL &lt;&lt; 2)
+#define CTRL_COUNTFLAG  (1UL &lt;&lt; 16)
+
+/* 코어클럭 16MHz(기본 HSI) 기준 1ms당 클럭 사이클 수 */
+#define ONE_MSEC_LOAD   16000UL
+
+void systick_msec_delay(uint32_t delay)
+{
+    SysTick-&gt;LOAD = ONE_MSEC_LOAD - 1UL;
+    SysTick-&gt;VAL  = 0UL;
+    SysTick-&gt;CTRL = CTRL_CLKSRC;
+    SysTick-&gt;CTRL |= CTRL_ENABLE;
+
+    for (uint32_t i = 0; i &lt; delay; i++)
+    {
+        while ((SysTick-&gt;CTRL &amp; CTRL_COUNTFLAG) == 0UL) { }
+    }
+
+    SysTick-&gt;CTRL = 0UL;
+}
+</code></pre><h3><code inline="">Src/main.c</code></h3><pre><code class="language-c">#include &lt;stdio.h&gt;
+#include "adxl345.h"
+
+/* Ch10에서 만든 uart_init()/uart.c의 __io_putchar()가 이미 있다고 가정 */
+extern void uart_init(void);
+void systick_msec_delay(uint32_t delay); /* Ch08 systick.c */
+
+int main(void)
+{
+    uint8_t devid = 0;
+    uint8_t rxdata[6];
+    int16_t x, y, z;
+
+    uart_init();
+    adxl_init();
+
+    adxl_read(ADXL345_REG_DEVID, &amp;devid);
+    printf("ADXL345(I2C) DEVID (expect 0xE5): 0x%02X\r\n", devid);
+
+    while (1)
+    {
+        adxl_read_values(rxdata);
+
+        x = (int16_t)((rxdata[1] &lt;&lt; 8) | rxdata[0]);
+        y = (int16_t)((rxdata[3] &lt;&lt; 8) | rxdata[2]);
+        z = (int16_t)((rxdata[5] &lt;&lt; 8) | rxdata[4]);
+
+        printf("X=%d Y=%d Z=%d\r\n", x, y, z);
+
+        systick_msec_delay(200);
+    }
+}
+</code></pre><h2>5. 검증 상태</h2><p>Notion 기록:</p><ul><li><p>STM32CubeIDE build/download/run 확인</p></li><li><p>ADXL345 I2C sensor module이 없어 실제 <code inline="">DEVID</code>와 acceleration 값은 <strong>미검증</strong></p></li></ul><pre><code class="language-text">text = 2632 bytes
+data = 0 bytes
+bss  = 2560 bytes
+warning 없음
+</code></pre><p>센서가 연결되지 않은 조건에서는 ACK/ADDR 관련 polling 구간에서 실제 통신 완료 여부를 검증할 수 없으므로, sensor value 검증은 별도로 남겨둔 상태다.</p><h2>6. 핵심 정리</h2><ul><li><p>I2C는 START/Address/ACK/STOP sequence가 중요하다.</p></li><li><p>STM32의 ADDR clear에는 SR1→SR2 read 순서가 필요하다.</p></li><li><p>특정 register read에는 Repeated START를 사용한다.</p></li></ul></body></html><!--EndFragment-->
 </body>
 </html>
