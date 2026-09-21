@@ -2,8 +2,6 @@ Bare-Metal C Programming
 
 [[Home]]
 
-[[Project Overview|Bare-metal-C-Programming]]
-
 Fundamentals
 
 [[Ch00. Bare-Metal C 필수 개념|Bare-metal-C-Ch00-필수개념]]
