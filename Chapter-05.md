@@ -1,264 +1,1292 @@
-05. Make Build System
-> **Source status:** Notion Ch05 기반. 공용 `common.mk`의 핵심 구조와 실제 DEBUG/Release 빌드 결과가 기록되어 있다.
-Goal
-Ch03에서 손으로 실행했던 GNU ARM Toolchain 명령을 Makefile로 자동화한다.
-이 장의 핵심은 단순히 `make` 명령을 외우는 것이 아니라, 빌드 시스템이 파일 간 의존성(dependency) 을 어떻게 보고 필요한 파일만 다시 컴파일하는지 이해하는 것이다.
+# 05. Make Build System
+
+## Goal
+
+Ch03에서 직접 실행했던 GNU ARM Toolchain 명령을 **Makefile로 자동화**하고, 파일 간 **의존성(dependency)** 과 incremental build 원리를 이해한다.
+
 ---
-1. Why Make?
-Ch03에서는 다음과 같은 명령을 직접 실행했다.
+
+# 1. Why Make?
+
+Ch03에서는 직접 다음 과정을 수행했다.
+
 ```text
 main.c
-  ↓ gcc
+  ↓
+Compiler
+  ↓
 main.o
-  ↓ linker
+  ↓
+Linker
+  ↓
 firmware.elf
-  ↓ objcopy
+  ↓
+objcopy
+  ↓
 firmware.hex
 ```
-프로젝트가 `main.c` 하나일 때는 손으로 빌드해도 된다. 하지만 실제 펌웨어는:
+
+소스 파일이 하나라면 직접 명령어를 입력해도 큰 문제가 없다.
+
+하지만 실제 embedded project는 보통:
+
 ```text
 main.c
 gpio.c
 uart.c
 adc.c
+timer.c
 systick.c
 ...
 ```
-처럼 파일이 많아진다.
-매번 모든 파일을 다시 컴파일하면 비효율적이다. Make는 다음 관계를 관리한다.
-```text
-Source File
-    ↓ depends on
-Object File
-    ↓ depends on
-ELF
-    ↓ depends on
-HEX
-```
-즉 "무엇이 바뀌었는가?" 를 보고 필요한 단계만 다시 실행한다.
+
+처럼 여러 파일로 구성된다.
+
+이때 매번 모든 파일을 다시 compile하면 불필요한 시간이 많이 든다.
+
+Make는 파일 간 관계를 기억하고:
+
+> **변경된 파일과 그 영향을 받는 결과물만 다시 생성한다.**
+
 ---
-2. Dependency Graph
-예를 들어:
+
+# 2. Dependency
+
+예를 들어 project가 다음과 같다고 하자.
+
 ```text
 main.c ─────→ main.o ─┐
-gpio.c ─────→ gpio.o ─┼→ firmware.elf → firmware.hex
+gpio.c ─────→ gpio.o ─┼──→ firmware.elf ──→ firmware.hex
 uart.c ─────→ uart.o ─┘
 ```
-`gpio.c`만 수정했다면:
+
+만약 `gpio.c`만 수정했다면:
+
 ```text
-gpio.c → gpio.o → firmware.elf → firmware.hex
+gpio.c
+  ↓
+gpio.o
+  ↓
+firmware.elf
+  ↓
+firmware.hex
 ```
-만 다시 만들면 된다.
-`main.o`, `uart.o`는 수정되지 않았으므로 재사용한다.
-이것이 incremental build의 핵심이다.
+
+만 다시 생성하면 된다.
+
+`main.c`, `uart.c`는 바뀌지 않았기 때문에:
+
+```text
+main.o
+uart.o
+```
+
+를 다시 compile할 필요가 없다.
+
+이것을 **Incremental Build**라고 한다.
+
 ---
-3. Makefile Rule
-Make의 기본 문법:
+
+# 3. How Does Make Know What Changed?
+
+Make는 기본적으로 file의 **timestamp**를 비교한다.
+
+예:
+
+```text
+gpio.c  : 12:10
+gpio.o  : 12:05
+```
+
+source가 object file보다 더 최근에 수정되었으므로:
+
+```text
+gpio.c is newer than gpio.o
+```
+
+Make는:
+
+```text
+gpio.o must be rebuilt
+```
+
+라고 판단한다.
+
+반대로:
+
+```text
+gpio.c  : 12:05
+gpio.o  : 12:10
+```
+
+이면 object가 더 최신이므로 다시 compile하지 않는다.
+
+---
+
+# 4. Basic Makefile Rule
+
+Makefile의 기본 구조:
+
 ```make
 target: dependency
 	command
 ```
-의미:
-> dependency가 target보다 새롭거나 target이 없으면 command를 실행한다.
+
 예:
+
 ```make
 main.o: main.c
 	arm-none-eabi-gcc -c main.c -o main.o
 ```
+
+의미:
+
+```text
+main.o가 없거나
+main.c가 main.o보다 최신이면
+
+↓
+compiler 실행
+↓
+main.o 생성
+```
+
 ---
-4. Variables
-실습에서는 다음처럼 compiler 명령을 변수로 정의한다.
+
+# 5. Target and Dependency
+
+다음 rule:
+
+```make
+firmware.elf: main.o gpio.o uart.o
+	arm-none-eabi-gcc main.o gpio.o uart.o -o firmware.elf
+```
+
+여기서:
+
+```text
+Target
+firmware.elf
+```
+
+Dependency:
+
+```text
+main.o
+gpio.o
+uart.o
+```
+
+즉 object file 중 하나라도 ELF보다 최신이면 linker를 다시 실행한다.
+
+---
+
+# 6. Variables
+
+명령어를 계속 반복해서 쓰면 Makefile이 길어진다.
+
+따라서 변수로 정의한다.
+
 ```make
 CC      := arm-none-eabi-gcc
 OBJCOPY := arm-none-eabi-objcopy
 SIZE    := arm-none-eabi-size
 ```
-이후:
+
+이제:
+
 ```make
 $(CC)
 ```
-는:
+
+는 실제로:
+
 ```text
 arm-none-eabi-gcc
 ```
-로 치환된다.
-Why `:=`?
-`:=`는 immediate expansion이다.
-변수를 정의하는 순간 오른쪽 표현을 평가한다.
-학습 단계에서는 복잡한 lazy expansion보다 동작을 예측하기 쉬워 공용 build option에 잘 맞는다.
+
+를 의미한다.
+
+Example:
+
+```make
+$(CC) -c main.c -o main.o
+```
+
+↓
+
+```bash
+arm-none-eabi-gcc -c main.c -o main.o
+```
+
 ---
-5. Pattern Rule
+
+# 7. Why Use Variables?
+
+Compiler를 변경하거나 option을 수정할 때 한 곳만 바꾸면 된다.
+
+나쁜 구조:
+
+```make
+arm-none-eabi-gcc ...
+arm-none-eabi-gcc ...
+arm-none-eabi-gcc ...
+arm-none-eabi-gcc ...
+```
+
+좋은 구조:
+
+```make
+CC := arm-none-eabi-gcc
+```
+
+그리고:
+
+```make
+$(CC)
+```
+
+를 재사용한다.
+
+---
+
+# 8. Compiler Flags
+
+Bare-metal Cortex-M4 build에 사용되는 대표 option:
+
+```make
+CFLAGS := \
+	-mcpu=cortex-m4 \
+	-mthumb \
+	-O0 \
+	-g3 \
+	-Wall
+```
+
+각 의미:
+
+```text
+-mcpu=cortex-m4
+→ Cortex-M4 target code 생성
+
+-mthumb
+→ Thumb instruction set 사용
+
+-O0
+→ optimization 비활성화
+
+-g3
+→ debug information 생성
+
+-Wall
+→ 주요 compiler warning 활성화
+```
+
+---
+
+# 9. CMSIS Build Options
+
+CMSIS를 사용하는 chapter에서는 추가 option이 필요하다.
+
+```make
+-mfloat-abi=hard
+-mfpu=fpv4-sp-d16
+-DSTM32F439xx
+```
+
+그리고 include path:
+
+```make
+-I...
+```
+
+를 추가한다.
+
+Example:
+
+```make
+ifeq ($(USE_CMSIS),1)
+
+CFLAGS += \
+	-mfloat-abi=hard \
+	-mfpu=fpv4-sp-d16 \
+	-DSTM32F439xx \
+	-I$(CMSIS_INC)
+
+endif
+```
+
+`USE_CMSIS=1`일 때만 이 option들이 추가된다.
+
+---
+
+# 10. Conditional Build
+
+Make에서는 조건문을 사용할 수 있다.
+
+```make
+ifeq ($(USE_CMSIS),1)
+
+...
+
+endif
+```
+
+예:
+
+```make
+USE_CMSIS := 1
+```
+
+이면 CMSIS 관련 option을 사용한다.
+
+반대로:
+
+```make
+USE_CMSIS := 0
+```
+
+이면 해당 block을 건너뛴다.
+
+즉 하나의 build system을 여러 chapter에서 재사용할 수 있다.
+
+---
+
+# 11. Pattern Rule
+
+각 `.c` 파일마다 다음을 전부 작성하는 것은 비효율적이다.
+
+```make
+main.o: main.c
+	...
+
+gpio.o: gpio.c
+	...
+
+uart.o: uart.c
+	...
+```
+
+Make의 pattern rule을 사용하면 하나로 처리할 수 있다.
+
 ```make
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 ```
-`%`는 파일 이름의 공통 부분을 뜻한다.
-따라서 하나의 규칙으로:
+
+`%`는 공통 file name 부분을 의미한다.
+
+따라서:
+
 ```text
 main.c → main.o
 gpio.c → gpio.o
 uart.c → uart.o
 ```
-모두 처리할 수 있다.
+
+모두 같은 rule이 적용된다.
+
 ---
-6. Automatic Variables
-Make의 대표적인 자동 변수:
-```text
-$@  = target
-$<  = first dependency
-$^  = all dependencies
+
+# 12. Automatic Variables
+
+Make에는 rule 내부에서 사용할 수 있는 자동 변수가 있다.
+
+## `$@`
+
+현재 target.
+
+```make
+main.o: main.c
 ```
+
+이면:
+
+```text
+$@ = main.o
+```
+
+---
+
+## `$<`
+
+첫 번째 dependency.
+
+```text
+$< = main.c
+```
+
+---
+
+## `$^`
+
+모든 dependency.
+
 예:
+
+```make
+firmware.elf: main.o gpio.o uart.o
+```
+
+이면:
+
+```text
+$^ =
+main.o gpio.o uart.o
+```
+
+---
+
+# 13. Pattern Rule Expansion
+
+Rule:
+
 ```make
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 ```
-`gpio.o: gpio.c`에 적용되면 실제 의미는:
+
+`gpio.c`를 compile할 때 실제 명령은:
+
 ```bash
-arm-none-eabi-gcc $(CFLAGS) -c gpio.c -o gpio.o
+arm-none-eabi-gcc \
+    $(CFLAGS) \
+    -c gpio.c \
+    -o gpio.o
 ```
+
 가 된다.
-링크 rule에서:
+
+---
+
+# 14. Linking Rule
+
+예:
+
 ```make
 $(TARGET).elf: $(OBJS)
 	$(CC) $(CFLAGS) -T$(LDSCRIPT) $^ -o $@
 ```
-`$^`는 모든 `.o` 파일을 의미한다.
+
+만약:
+
+```make
+TARGET := ch05_make
+```
+
+라면:
+
+```text
+Target
+→ ch05_make.elf
+```
+
+Dependencies:
+
+```text
+main.o
+startup.o
+gpio.o
+...
+```
+
+이다.
+
+Linker script:
+
+```make
+-T$(LDSCRIPT)
+```
+
+를 통해 memory layout을 지정한다.
+
 ---
-7. Shared `common.mk`
-Notion에 기록된 공용 build 구조의 핵심은 다음과 같다.
+
+# 15. ELF to HEX
+
+Link가 끝난 뒤:
+
+```make
+$(TARGET).hex: $(TARGET).elf
+	$(OBJCOPY) -O ihex $< $@
+```
+
+를 실행한다.
+
+실제 흐름:
+
+```text
+ch05_make.elf
+      ↓
+objcopy
+      ↓
+ch05_make.hex
+```
+
+---
+
+# 16. Program Size
+
+Build 후:
+
+```make
+$(SIZE) $@
+```
+
+를 실행하면:
+
+```text
+text
+data
+bss
+```
+
+크기를 확인할 수 있다.
+
+Example:
+
+```text
+   text    data     bss
+    704       4    2564
+```
+
+이 값은 firmware의 memory usage를 확인할 때 중요하다.
+
+---
+
+# 17. Shared `common.mk`
+
+18개 chapter에서 동일한 build logic을 반복 작성하는 대신 공용 file로 분리한다.
+
+Structure:
+
+```text
+common/
+└── mk/
+    └── common.mk
+
+chapter05/
+└── Makefile
+
+chapter06/
+└── Makefile
+
+chapter07/
+└── Makefile
+```
+
+---
+
+# 18. `common.mk`
+
+실습 구조의 핵심:
+
 ```make
 CC      := arm-none-eabi-gcc
 OBJCOPY := arm-none-eabi-objcopy
 SIZE    := arm-none-eabi-size
 
-CFLAGS  := -mcpu=cortex-m4 -mthumb -O0 -g3 -Wall
+CFLAGS  := \
+	-mcpu=cortex-m4 \
+	-mthumb \
+	-O0 \
+	-g3 \
+	-Wall
 
 ifeq ($(USE_CMSIS),1)
-  CFLAGS += -mfloat-abi=hard \
-            -mfpu=fpv4-sp-d16 \
-            -I$(CMSIS_INC) \
-            -DSTM32F439xx
+
+CFLAGS += \
+	-mfloat-abi=hard \
+	-mfpu=fpv4-sp-d16 \
+	-I$(CMSIS_INC) \
+	-DSTM32F439xx
+
 endif
 
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(TARGET).elf: $(OBJS)
-	$(CC) $(CFLAGS) -T$(LDSCRIPT) $^ -o $@
+	$(CC) $(CFLAGS) \
+	-T$(LDSCRIPT) \
+	$^ \
+	-o $@
+
 	$(SIZE) $@
 
 $(TARGET).hex: $(TARGET).elf
-	$(OBJCOPY) -O ihex $< $@
+	$(OBJCOPY) \
+	-O ihex \
+	$< \
+	$@
 ```
-이 구조에서 실제 chapter Makefile은 매우 짧아진다.
+
+---
+
+# 19. Chapter Makefile
+
+각 chapter에서는 필요한 정보만 작성한다.
+
+Example:
+
 ```make
-TARGET    := ch06_demo
-CH_SRCS   := Src/main.c
+TARGET := ch05_make
+
+CH_SRCS := \
+	Src/main.c
+
 USE_CMSIS := 1
 
 include ../common/mk/common.mk
 ```
-즉 각 챕터는 무엇을 빌드할지만 정의하고, 실제 빌드 방법은 `common.mk`에 맡긴다.
+
+즉:
+
+```text
+Chapter Makefile
+      ↓
+"무엇을 빌드할 것인가?"
+
+common.mk
+      ↓
+"어떻게 빌드할 것인가?"
+```
+
+로 역할을 분리한다.
+
 ---
-8. `include`
+
+# 20. Why Use `include`?
+
 ```make
 include ../common/mk/common.mk
 ```
-의미:
+
+를 사용하면 다른 Makefile의 내용을 현재 Makefile에 포함할 수 있다.
+
+장점:
+
 ```text
-Chapter Makefile
-      +
-common.mk
-      ↓
-Final Build Rules
+Compiler option
+Link option
+Pattern rule
+objcopy rule
+clean rule
 ```
-이 방식의 장점은 compiler option이나 linker option을 한 곳에서 관리할 수 있다는 점이다.
-18개 chapter마다 동일한 flag를 복사하면 수정할 때 18개 파일을 바꿔야 하지만, 공용 파일이면 한 곳만 수정하면 된다.
+
+등을 한 곳에서 관리할 수 있다.
+
+예를 들어 compiler option을 변경해야 할 때:
+
+```text
+18개 Makefile 수정
+```
+
+대신:
+
+```text
+common.mk 1개 수정
+```
+
+만 하면 된다.
+
 ---
-9. Debug vs Optimized Build
-실습에서는:
+
+# 21. Build Command
+
+기본 build:
+
 ```bash
 make
 ```
-과:
-```bash
-make DEBUG=0
-```
-을 비교했다.
-Debug
-```text
--O0
--g3
-```
-Optimization 최소화
-source와 assembly 대응이 비교적 직관적
-debug symbol 풍부
-Optimized
-```text
--O2
-```
-불필요한 instruction 제거
-loop 및 expression 최적화
-code size / performance 개선 가능
-기록된 결과:
-```text
-DEBUG=1
-text = 704
-data = 4
-bss  = 2564
 
-DEBUG=0
-text = 668
-data = 4
-bss  = 2564
-```
-`.text`가 36 bytes 감소했다.
-중요한 점은 소스가 같아도 compiler optimization option에 따라 최종 machine code가 달라진다는 것이다.
----
-10. Known Simplification
-현재 학습용 build 구조에서는 startup object가 공용 directory에 생성된다.
-따라서 여러 chapter를 동시에:
+clean:
+
 ```bash
-make -j
+make clean
 ```
-하면 동일한 공용 object를 동시에 건드릴 가능성이 있다.
-실무 구조라면 보통:
-```text
-build/ch05/
-build/ch06/
-build/ch07/
-```
-처럼 target별 build directory를 분리한다.
----
-Verification
-Build
+
+다시 build:
+
 ```bash
 make clean
 make
 ```
-확인할 것:
+
+---
+
+# 22. Debug Build
+
+실습에서는 debug build에:
+
+```text
+-O0
+-g3
+```
+
+를 사용했다.
+
+특징:
+
+- optimization 최소화
+- source code와 assembly 대응이 쉬움
+- debugger 사용에 유리
+- code size가 다소 커질 수 있음
+
+기록된 결과:
+
+```text
+text = 704
+data = 4
+bss  = 2564
+```
+
+---
+
+# 23. Release / Optimized Build
+
+실습에서는:
+
+```bash
+make DEBUG=0
+```
+
+으로 optimization build를 비교했다.
+
+대표적으로:
+
+```text
+-O2
+```
+
+를 사용한다.
+
+기록된 결과:
+
+```text
+text = 668
+data = 4
+bss  = 2564
+```
+
+Debug와 비교:
+
+```text
+704 bytes
+   ↓
+668 bytes
+```
+
+`.text`가:
+
+```text
+36 bytes
+```
+
+줄었다.
+
+---
+
+# 24. Why Does Optimization Reduce Code Size?
+
+Compiler가 다음 작업을 할 수 있기 때문이다.
+
+```text
+Remove unnecessary instructions
+Simplify expressions
+Optimize branches
+Optimize loops
+Reuse registers
+Inline or reorganize code
+```
+
+따라서 같은 C source라도:
+
+```text
+Compiler Option
+       ↓
+Different Assembly
+       ↓
+Different Machine Code
+```
+
+가 될 수 있다.
+
+---
+
+# 25. Source Code Is Not the Final Program
+
+중요한 개념:
+
+```text
+C Source
+   ↓
+Compiler Options
+   ↓
+Optimization
+   ↓
+Assembly
+   ↓
+Machine Code
+```
+
+즉 MCU가 실제로 실행하는 것은 C source가 아니라 **compiler가 생성한 machine code**다.
+
+그래서 embedded debugging에서는:
+
+```text
+Compiler Option
+Optimization
+Linker Script
+Startup
+```
+
+까지 같이 봐야 한다.
+
+---
+
+# 26. `make clean`
+
+`make clean`은 기존 build artifact를 삭제한다.
+
+예:
+
+```make
+clean:
+	rm -f *.o *.elf *.hex
+```
+
+왜 필요한가?
+
+가끔 dependency 설정이 잘못되거나 build artifact가 stale 상태가 되면 기존 object file 때문에 예상하지 못한 결과가 나올 수 있다.
+
+이때:
+
+```bash
+make clean
+make
+```
+
+으로 처음부터 다시 build하면 문제를 분리하기 쉽다.
+
+---
+
+# 27. Parallel Build
+
+Make는:
+
+```bash
+make -j
+```
+
+로 여러 compile job을 동시에 실행할 수 있다.
+
+예:
+
+```text
+main.c → main.o
+gpio.c → gpio.o
+uart.c → uart.o
+```
+
+는 서로 독립적이므로 동시에 compile할 수 있다.
+
+---
+
+# 28. Current Build-System Limitation
+
+현재 학습용 구조에서는 일부 공용 object file을 여러 chapter가 공유할 수 있다.
+
+예:
+
+```text
+common/
+└── startup.o
+```
+
+이 상태에서 여러 chapter를 동시에:
+
+```bash
+make -j
+```
+
+하면 같은 object를 동시에 갱신할 가능성이 있다.
+
+더 안전한 구조:
+
+```text
+build/
+├── ch05/
+├── ch06/
+├── ch07/
+└── ...
+```
+
+처럼 chapter마다 독립 build directory를 두는 것이다.
+
+---
+
+# 29. Recommended Project Structure
+
+```text
+BareMetal/
+│
+├── common/
+│   ├── inc/
+│   ├── src/
+│   ├── startup/
+│   └── mk/
+│       └── common.mk
+│
+├── Chapter05/
+│   ├── Src/
+│   └── Makefile
+│
+├── Chapter06/
+│   ├── Src/
+│   └── Makefile
+│
+└── build/
+```
+
+공통 code와 chapter-specific code를 분리하면 유지보수가 쉬워진다.
+
+---
+
+# 30. Build Flow
+
+전체 흐름:
+
+```text
+make
+ │
+ ▼
+Read Makefile
+ │
+ ▼
+Read Dependencies
+ │
+ ▼
+Check File Timestamps
+ │
+ ├── unchanged → reuse object
+ │
+ └── changed   → recompile
+                 │
+                 ▼
+              Object Files
+                 │
+                 ▼
+               Link
+                 │
+                 ▼
+                ELF
+                 │
+                 ▼
+              objcopy
+                 │
+                 ▼
+                HEX
+```
+
+---
+
+# 31. Make vs Compiler
+
+헷갈리지 말아야 할 점:
+
+```text
+Make
+≠ Compiler
+```
+
+Make는 compiler가 아니다.
+
+Make의 역할:
+
+```text
+Build Orchestration
+Dependency Management
+Command Automation
+```
+
+실제 C compile:
+
+```text
+arm-none-eabi-gcc
+```
+
+가 수행한다.
+
+즉:
+
+```text
+Make
+ ↓
+calls GCC
+ ↓
+calls assembler/linker
+```
+
+구조다.
+
+---
+
+# 32. IDE Build System
+
+STM32CubeIDE에서:
+
+```text
+Project → Build
+```
+
+를 눌러도 내부적으로 비슷한 build system이 동작한다.
+
+즉:
+
+```text
+IDE Button
+    ↓
+Make / Build System
+    ↓
+GNU ARM Toolchain
+    ↓
+ELF / HEX
+```
+
+이다.
+
+Ch03에서 직접 명령을 실행하고 Ch05에서 Make를 배우는 이유는 IDE 내부 동작을 이해하기 위해서다.
+
+---
+
+# 33. Verification
+
+## Build
+
+```bash
+make clean
+make
+```
+
+확인:
+
 ```text
 Compile
 Link
 objcopy
 size
 ```
-Optimization Comparison
+
+가 순서대로 실행되는지 확인한다.
+
+---
+
+## Rebuild Test
+
+아무 file도 수정하지 않고 다시:
+
+```bash
+make
+```
+
+실행한다.
+
+정상 dependency라면 이미 최신인 target을 불필요하게 compile하지 않는다.
+
+---
+
+## Incremental Build Test
+
+`main.c`에 작은 수정 후:
+
+```bash
+make
+```
+
+실행한다.
+
+확인:
+
+```text
+main.c
+ ↓
+main.o rebuild
+ ↓
+ELF relink
+ ↓
+HEX regenerate
+```
+
+---
+
+## Optimization Comparison
+
+Debug:
+
+```bash
+make clean
+make
+```
+
+Optimized:
+
 ```bash
 make clean
 make DEBUG=0
 ```
-Screenshot to Add
+
+비교:
+
 ```text
-images/ch05_make_debug.png
-images/ch05_make_release.png
+Debug
+text = 704
+
+Optimized
+text = 668
 ```
-두 화면에서 `text` 크기 차이가 보이도록 캡처한다.
+
 ---
-Key Points
-Make는 단순 명령어 모음이 아니라 dependency graph 기반 build system이다.
-`%.o: %.c`는 pattern rule이다.
-`$@`, `$<`, `$^`는 target/dependency를 자동으로 가리킨다.
-`include`를 이용하면 공용 build logic을 재사용할 수 있다.
-Compiler optimization 수준에 따라 같은 C 코드도 다른 binary가 된다.
+
+# 34. Screenshot to Add
+
+재실습할 때 다음 결과를 캡처한다.
+
+### Debug Build
+
+```text
+images/ch05_debug_build.png
+```
+
+보여야 할 것:
+
+```text
+-O0
+Build PASS
+text/data/bss
+```
+
+### Optimized Build
+
+```text
+images/ch05_release_build.png
+```
+
+보여야 할 것:
+
+```text
+-O2
+Build PASS
+text/data/bss
+```
+
+### Incremental Build
+
+```text
+images/ch05_incremental_build.png
+```
+
+한 파일만 수정한 뒤 해당 object만 다시 compile되는 모습을 캡처하면 좋다.
+
+---
+
+# 35. Key Questions
+
+### Q1. What is Make?
+
+Build dependency를 관리하고 필요한 command를 자동 실행하는 build tool.
+
+---
+
+### Q2. Is Make a compiler?
+
+No.
+
+```text
+Make
+→ decides what should be built
+
+GCC
+→ actually compiles code
+```
+
+---
+
+### Q3. What is incremental build?
+
+변경된 source와 그 영향을 받는 target만 다시 build하는 방식.
+
+---
+
+### Q4. What does `$@` mean?
+
+현재 rule의 target.
+
+---
+
+### Q5. What does `$<` mean?
+
+첫 번째 dependency.
+
+---
+
+### Q6. What does `$^` mean?
+
+모든 dependency.
+
+---
+
+### Q7. What does `%.o: %.c` mean?
+
+모든 `.c` file을 동일한 rule로 `.o` file로 compile하는 pattern rule.
+
+---
+
+### Q8. Why use `common.mk`?
+
+여러 project/chapter에서 동일한 build rule과 compiler option을 재사용하기 위해.
+
+---
+
+### Q9. Why does `-O2` change the binary?
+
+Compiler가 C code를 더 효율적인 machine code로 변환하기 때문이다.
+
+---
+
+### Q10. Why use `make clean`?
+
+기존 object/binary를 삭제하고 완전히 새 build를 수행하기 위해.
+
+---
+
+# 36. Key Takeaways
+
+```text
+Source Files
+     ↓
+Dependency Graph
+     ↓
+Make
+     ↓
+GNU ARM Toolchain
+     ↓
+Object Files
+     ↓
+Link
+     ↓
+ELF
+     ↓
+HEX
+```
+
+핵심은 다음과 같다.
+
+1. Make는 compiler가 아니라 **build automation tool**이다.
+2. Make는 file timestamp와 dependency를 이용한다.
+3. 변경된 부분만 다시 build하는 것이 incremental build다.
+4. Pattern rule을 이용하면 여러 source file을 하나의 rule로 처리할 수 있다.
+5. `$@`, `$<`, `$^`는 Makefile 작성에서 자주 사용하는 automatic variable이다.
+6. `common.mk`를 사용하면 build logic을 재사용할 수 있다.
+7. Compiler option에 따라 같은 C source에서도 다른 machine code가 생성된다.
+8. Embedded project에서는 source code뿐 아니라 **build system까지 이해해야 debugging이 쉬워진다.**
