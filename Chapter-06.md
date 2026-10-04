@@ -5,6 +5,7 @@ Ch02에서 직접 만들었던:
 ```c
 (*(volatile unsigned int *)0x40020400)
 ```
+
 형태의 register access를 CMSIS 구조체 기반 표현으로 바꾼다.
 핵심은 CMSIS가 하드웨어를 추상화해서 "다른 동작"을 만드는 것이 아니라, 같은 주소와 같은 bit field를 사람이 읽기 쉬운 이름으로 표현한다는 점이다.
 ---
