@@ -1,7 +1,11 @@
-08. SysTick Timer
-Goal
-Ch02~07에서 사용했던 단순 loop delay 대신 Cortex-M4 내부의 SysTick timer를 이용해 millisecond 단위 delay를 만든다.
+# 08. SysTick Timer
+
+## Goal
+
+Ch02~07에서 사용했던 단순 loop delay 대신 **Cortex-M4 내부의 SysTick timer**를 이용해 millisecond 단위 delay를 만든다.
+
 이번 실습:
+
 ```text
 System Clock = 16 MHz
         ↓
@@ -15,16 +19,22 @@ SysTick 16000 clocks
         ↓
 LD1 Toggle
 ```
+
 핵심 register:
+
 ```text
 SysTick->CTRL
 SysTick->LOAD
 SysTick->VAL
 SysTick->CALIB
 ```
+
 ---
-1. SysTick
-SysTick은 STM32 전용 peripheral이 아니라 ARM Cortex-M core 내부 timer다.
+
+# 1. SysTick
+
+SysTick은 STM32 전용 peripheral이 아니라 **ARM Cortex-M core 내부 timer**다.
+
 ```text
 Cortex-M4 Core
 │
@@ -33,7 +43,9 @@ Cortex-M4 Core
 ├── Debug
 └── CPU
 ```
+
 따라서 GPIO나 USART처럼 ST가 만든 peripheral과 성격이 다르다.
+
 ```text
 SysTick
 → Cortex-M 공통
@@ -41,15 +53,22 @@ SysTick
 TIM2, TIM3 ...
 → STM32 Peripheral
 ```
+
 ---
-2. SysTick Registers
-Register	역할
-SysTick->CTRL	Timer enable, clock source, status
-SysTick->LOAD	Reload value
-SysTick->VAL	현재 counter value
-SysTick->CALIB	Calibration information
-SysTick은 24-bit down counter다.
+
+# 2. SysTick Registers
+
+Register | 역할
+-- | --
+SysTick->CTRL | Timer enable, clock source, status
+SysTick->LOAD | Reload value
+SysTick->VAL | 현재 counter value
+SysTick->CALIB | Calibration information
+
+SysTick은 **24-bit down counter**다.
+
 동작:
+
 ```text
 LOAD
  ↓
@@ -67,15 +86,21 @@ COUNTFLAG = 1
  ↓
 Reload
 ```
+
 ---
-3. CTRL Important Bits
+
+# 3. CTRL Important Bits
+
 이번 실습에서 사용하는 bit:
+
 ```c
 #define CTRL_ENABLE     (1UL << 0)
 #define CTRL_CLKSRC     (1UL << 2)
 #define CTRL_COUNTFLAG  (1UL << 16)
 ```
+
 의미:
+
 ```text
 bit 0  ENABLE
        1 = SysTick counter enable
@@ -90,52 +115,78 @@ bit 2  CLKSOURCE
 bit16  COUNTFLAG
        Counter가 0까지 내려가면 1
 ```
+
 이번 실습은 interrupt 방식이 아니라:
+
 ```text
 COUNTFLAG Polling
 ```
+
 방식이다.
+
 ---
-4. 1 ms Reload Calculation
+
+# 4. 1 ms Reload Calculation
+
 현재 Bare-Metal project의 core clock은:
+
 ```text
 16 MHz
 ```
+
 이다.
+
 즉:
+
 ```text
 16,000,000 clocks / second
 ```
+
 1 ms는:
+
 ```text
 1 ms
 =
 0.001 second
 ```
+
 따라서:
+
 ```text
 16,000,000 × 0.001
 =
 16,000 clocks
 ```
+
 SysTick은 0까지 포함해서 count하므로:
+
 ```text
 LOAD = 16000 - 1
      = 15999
 ```
+
 를 사용한다.
+
 ```c
 #define ONE_MSEC_LOAD 16000UL
 ```
+
 그리고 실제 register에는:
+
 ```c
 SysTick->LOAD = ONE_MSEC_LOAD - 1UL;
 ```
+
 을 넣는다.
+
 ---
-5. Why 16 MHz?
+
+# 5. Why 16 MHz?
+
 이 Bare-Metal project에서는 별도로 PLL을 설정하는 `SystemClock_Config()`를 호출하지 않는다.
+
 따라서 clock은 reset 기본 HSI를 사용한다.
+
 ```text
 HSI
 ↓
@@ -143,20 +194,31 @@ HSI
 ↓
 System Clock
 ```
+
 여기서 중요한 점은 다른 STM32 실습에서 사용했던:
+
 ```text
 168 MHz
 ```
+
 설정과 섞으면 안 된다는 것이다.
+
 이 Bare-Metal Wiki 기준:
+
 ```text
 Core Clock = 16 MHz
 ```
+
 이다.
+
 ---
-6. Practice Code
+
+# 6. Practice Code
+
 Notion 원본에는 `systick_msec_delay()`와 `main.c` 핵심 코드가 기록되어 있다. 아래는 이를 실제 project에서 사용하기 쉽도록 `systick.h / systick.c / main.c` 구조로 정리한 것이다.
+
 Project:
+
 ```text
 Inc/
 ├── gpio.h
@@ -167,8 +229,11 @@ Src/
 ├── systick.c
 └── main.c
 ```
+
 ---
-`systick.h`
+
+## `systick.h`
+
 ```c
 #ifndef SYSTICK_H__
 #define SYSTICK_H__
@@ -192,8 +257,11 @@ void systick_msec_delay(uint32_t delay);
 
 #endif
 ```
+
 ---
-7. `systick.c`
+
+# 7. `systick.c`
+
 ```c
 #include "stm32f4xx.h"
 #include "systick.h"
@@ -390,8 +458,11 @@ void systick_msec_delay(uint32_t delay)
     SysTick->CTRL = 0UL;
 }
 ```
+
 ---
-8. `main.c`
+
+# 8. `main.c`
+
 ```c
 #include "gpio.h"
 #include "systick.h"
@@ -440,9 +511,13 @@ int main(void)
     }
 }
 ```
+
 ---
-9. Important Code Flow
+
+# 9. Important Code Flow
+
 `systick_msec_delay(500)`:
+
 ```text
 LOAD = 15999
     ↓
@@ -466,7 +541,9 @@ Repeat 500 times
     ↓
 CTRL = 0
 ```
+
 Main:
+
 ```text
 led_init()
     ↓
@@ -480,9 +557,13 @@ LED toggle
     ↓
 ...
 ```
+
 ---
-10. Why `for` + `while`?
+
+# 10. Why `for` + `while`?
+
 핵심 코드:
+
 ```c
 for (uint32_t i = 0; i < delay; i++)
 {
@@ -491,22 +572,33 @@ for (uint32_t i = 0; i < delay; i++)
     }
 }
 ```
+
 두 loop의 역할이 다르다.
-`while`
+
+### `while`
+
 ```text
 1 ms가 끝났는가?
 ```
+
 를 확인한다.
-`for`
+
+### `for`
+
 ```text
 1 ms를 몇 번 기다릴 것인가?
 ```
+
 를 결정한다.
+
 예:
+
 ```text
 systick_msec_delay(500);
 ```
+
 이면:
+
 ```text
 1 ms 완료 확인
 ×
@@ -514,34 +606,53 @@ systick_msec_delay(500);
 =
 500 ms
 ```
+
 가 된다.
+
 ---
-11. COUNTFLAG
+
+# 11. COUNTFLAG
+
 Counter가 zero에 도달하면:
+
 ```text
 CTRL[16] = 1
 ```
+
 즉:
+
 ```text
 COUNTFLAG = 1
 ```
+
 이 된다.
+
 코드는:
+
 ```c
 while ((SysTick->CTRL & CTRL_COUNTFLAG) == 0UL)
 {
 }
 ```
+
 로 이를 polling한다.
+
 Notion 실습 기록에서는 `COUNTFLAG`를 읽으면 다음 주기 확인을 위해 flag가 clear되는 동작을 이용했다.
+
 ---
-12. Why `VAL = 0`?
+
+# 12. Why `VAL = 0`?
+
 ```c
 SysTick->VAL = 0UL;
 ```
+
 은 단순히 C variable에 0을 저장하는 개념과 조금 다르다.
+
 SysTick의 `VAL`에 write하면 current counter가 clear된다.
+
 즉:
+
 ```text
 Previous Counter State
         ↓
@@ -551,22 +662,35 @@ Counter Clear
         ↓
 Known Starting State
 ```
+
 를 만든다.
+
 따라서 이전 SysTick 사용 상태에 영향을 받지 않고 새로운 delay를 시작할 수 있다.
+
 ---
-13. Why No `TICKINT`?
+
+# 13. Why No `TICKINT`?
+
 `CTRL` bit1은:
+
 ```text
 TICKINT
 ```
+
 이다.
+
 이를 enable하면 counter가 zero가 되었을 때 SysTick exception을 발생시킬 수 있다.
+
 하지만 현재 코드는:
+
 ```c
 while ((SysTick->CTRL & CTRL_COUNTFLAG) == 0UL)
 ```
+
 로 직접 기다린다.
+
 따라서:
+
 ```text
 SysTick Interrupt
 X
@@ -574,17 +698,25 @@ X
 SysTick Polling
 O
 ```
+
 이다.
+
 ---
-14. Busy Waiting
+
+# 14. Busy Waiting
+
 현재 delay에서는 CPU가:
+
 ```c
 while ((SysTick->CTRL & CTRL_COUNTFLAG) == 0UL)
 {
 }
 ```
+
 안에서 계속 기다린다.
+
 즉 500ms 동안 CPU는 다른 application 작업을 하지 않는다.
+
 ```text
 CPU
  ↓
@@ -596,29 +728,41 @@ Wait
  ↓
 Timer Complete
 ```
+
 이를:
+
 ```text
 Busy Waiting
 ```
+
 이라고 한다.
+
 간단한 실습에는 적합하지만 복잡한 embedded system에서는:
+
 ```text
 Interrupt
 RTOS Tick
 State Machine
 Non-blocking Timer
 ```
+
 등의 방법을 사용할 수 있다.
+
 ---
-15. SysTick vs Software Delay
+
+# 15. SysTick vs Software Delay
+
 Ch02에서 사용한 delay:
+
 ```c
 while (count--)
 {
     __asm__("nop");
 }
 ```
+
 는 정확도가 compiler와 instruction execution에 영향을 받는다.
+
 ```text
 Software Loop Delay
 
@@ -628,23 +772,32 @@ Source Code
       ↓
 Delay 변화 가능
 ```
+
 SysTick:
+
 ```text
 Hardware Counter
       ↓
 Clock 기준으로 Count
 ```
+
 이므로 timing 기준이 훨씬 명확하다.
+
 ---
-16. SysTick vs TIM
+
+# 16. SysTick vs TIM
+
 SysTick:
+
 ```text
 ARM Cortex-M Core
 1개
 기본적인 system tick/delay 용도
 24-bit down counter
 ```
+
 General Purpose Timer:
+
 ```text
 STM32 Peripheral
 여러 개 존재
@@ -656,58 +809,88 @@ Output Compare
 Interrupt
 ...
 ```
+
 다음 Ch09에서는:
+
 ```text
 TIM2
 ```
+
 를 직접 사용한다.
+
 ---
-17. Build Result
+
+# 17. Build Result
+
 기존 실습에서 기록한 결과:
+
 ```text
 text = 764 bytes
 data = 0 bytes
 bss  = 2560 bytes
 ```
+
 Warning 없이 build가 완료되었다.
+
 ---
-18. Verification
-1. Build
+
+# 18. Verification
+
+## 1. Build
+
 ```bash
 make clean
 make
 ```
+
 확인:
+
 ```text
 Build PASS
 ```
+
 기록된 size:
+
 ```text
 text = 764
 data = 0
 bss  = 2560
 ```
+
 ---
-2. Debugger — LOAD
+
+## 2. Debugger — LOAD
+
 `systick_msec_delay()`에 breakpoint를 걸고:
+
 ```c
 SysTick->LOAD = ONE_MSEC_LOAD - 1UL;
 ```
+
 실행 후:
+
 ```c
 SysTick->LOAD
 =
 15999
 ```
+
 인지 확인한다.
+
 ---
-3. Debugger — VAL
+
+## 3. Debugger — VAL
+
 timer 실행 중:
+
 ```text
 SysTick->VAL
 ```
+
 을 확인한다.
+
 값이:
+
 ```text
 15999
  ↓
@@ -715,11 +898,17 @@ SysTick->VAL
  ↓
 0
 ```
+
 방향으로 감소하는 것을 확인할 수 있다.
-SysTick은 down counter이기 때문이다.
+
+SysTick은 **down counter**이기 때문이다.
+
 ---
-4. Debugger — CTRL
+
+## 4. Debugger — CTRL
+
 확인할 bit:
+
 ```text
 CTRL bit0
 ENABLE
@@ -730,20 +919,29 @@ CLKSOURCE
 CTRL bit16
 COUNTFLAG
 ```
+
 Timer 실행 중:
+
 ```text
 ENABLE    = 1
 CLKSOURCE = 1
 ```
+
 이어야 한다.
+
 ---
-5. Board
+
+## 5. Board
+
 Expected:
+
 ```text
 LD1 state change
 every 500 ms
 ```
+
 즉 LED 전체 ON/OFF cycle은:
+
 ```text
 ON  500 ms
 OFF 500 ms
@@ -751,9 +949,13 @@ OFF 500 ms
 Total period
 ≈ 1 second
 ```
+
 이다.
+
 ---
-19. Screenshots to Add
+
+# 19. Screenshots to Add
+
 ```text
 images/ch08_build.png
 images/ch08_systick_load.png
@@ -761,7 +963,9 @@ images/ch08_systick_val.png
 images/ch08_systick_ctrl.png
 images/ch08_led.gif
 ```
+
 가장 중요한 증거:
+
 ```text
 LOAD = 15999
 +
@@ -769,8 +973,11 @@ VAL Down Counting
 +
 LD1 500 ms Toggle
 ```
+
 ---
-20. Key Points
+
+# 20. Key Points
+
 ```text
 16 MHz
   ↓
@@ -784,14 +991,15 @@ COUNTFLAG
   ↓
 500 ms
 ```
-SysTick은 STM32 peripheral이 아니라 Cortex-M core timer다.
-SysTick은 24-bit down counter다.
-`LOAD`는 reload value를 설정한다.
-`VAL`은 current counter와 관련된다.
-`CTRL`에서 clock source와 counter enable을 제어한다.
-`COUNTFLAG`로 counter가 zero에 도달했는지 확인한다.
-16MHz에서 1ms는 16,000 clock이다.
-따라서 `LOAD = 15999`를 사용한다.
-현재 구현은 interrupt가 아닌 polling 방식이다.
-`systick_msec_delay(500)`은 1ms period를 500회 기다린다.
-이 Bare-Metal project의 clock 기준은 168MHz가 아니라 16MHz다.
+
+- SysTick은 STM32 peripheral이 아니라 Cortex-M core timer다.
+- SysTick은 24-bit down counter다.
+- `LOAD`는 reload value를 설정한다.
+- `VAL`은 current counter와 관련된다.
+- `CTRL`에서 clock source와 counter enable을 제어한다.
+- `COUNTFLAG`로 counter가 zero에 도달했는지 확인한다.
+- 16MHz에서 1ms는 16,000 clock이다.
+- 따라서 `LOAD = 15999`를 사용한다.
+- 현재 구현은 interrupt가 아닌 polling 방식이다.
+- `systick_msec_delay(500)`은 1ms period를 500회 기다린다.
+- 이 Bare-Metal project의 clock 기준은 168MHz가 아니라 **16MHz**다.
