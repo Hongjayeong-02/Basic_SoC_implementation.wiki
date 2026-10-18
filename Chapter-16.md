@@ -1,6 +1,13 @@
-<html>
-<body>
-<!--StartFragment--><html><head></head><body><h1><span>16. Independent Watchdog (IWDG)</span></h1><h2><span>Goal</span></h2><p><span>STM32F439ZI의 </span><strong><span>Independent Watchdog Timer(IWDG)</span></strong><span> 를 직접 설정하고, software가 정상적으로 동작하는 동안에는 watchdog counter를 주기적으로 reload한다.</span></p><p><span>B1을 누르면 의도적으로 reload를 중단하여 약 4초 후 hardware reset이 발생하도록 만든다.</span></p><pre><code><span>Normal Operation
+# 16. Independent Watchdog (IWDG)
+
+## Goal
+
+STM32F439ZI의 **Independent Watchdog Timer(IWDG)** 를 직접 설정하고, software가 정상적으로 동작하는 동안에는 watchdog counter를 주기적으로 reload한다.
+
+B1을 누르면 의도적으로 reload를 중단하여 약 4초 후 hardware reset이 발생하도록 만든다.
+
+```text
+Normal Operation
 
 main()
   ↓
@@ -10,7 +17,13 @@ IWDG Reload
   ↓
 IWDG Reload
   ↓
-System keeps running</span></code></pre><p><span>B1을 누르면:</span></p><pre><code><span>B1 Press
+System keeps running
+```
+
+B1을 누르면:
+
+```text
+B1 Press
    ↓
 g_btn_press = 1
    ↓
@@ -24,25 +37,63 @@ Hardware Reset
    ↓
 main() Restart
    ↓
-RCC-&gt;CSR.IWDGRSTF
+RCC->CSR.IWDGRSTF
    ↓
-"IWDG reset" 확인</span></code></pre><div><hr></div><h1><span>1. What is a Watchdog?</span></h1><p><span>Embedded software가 다음과 같은 상태에 빠질 수 있다.</span></p><pre><code><span>Infinite Loop
+"IWDG reset" 확인
+```
+
+---
+
+# 1. What is a Watchdog?
+
+Embedded software가 다음과 같은 상태에 빠질 수 있다.
+
+```text
+Infinite Loop
 Deadlock
 Bus Hang
-Unexpected Software Fault</span></code></pre><p><span>이때 software 자체가 이미 멈췄다면 software가 자기 자신을 복구시키기 어렵다.</span></p><p><span>Watchdog은 별도의 hardware counter를 계속 감소시키고:</span></p><pre><code><span>정상 software
+Unexpected Software Fault
+```
+
+이때 software 자체가 이미 멈췄다면 software가 자기 자신을 복구시키기 어렵다.
+
+Watchdog은 별도의 hardware counter를 계속 감소시키고:
+
+```text
+정상 software
 → timeout 전에 counter reload
 
 software failure
 → reload 없음
 → counter = 0
-→ system reset</span></code></pre><p><span>하도록 만든다.</span></p><div><hr></div><h1><span>2. Why </span><code><span>Independent</span></code><span> Watchdog?</span></h1><p><span>IWDG는 STM32의 main system clock이 아니라 </span><strong><span>LSI 저속 내부 oscillator</span></strong><span>를 사용한다.</span></p><pre><code><span>Main CPU Clock
+→ system reset
+```
+
+하도록 만든다.
+
+---
+
+# 2. Why `Independent` Watchdog?
+
+IWDG는 STM32의 main system clock이 아니라 **LSI 저속 내부 oscillator**를 사용한다.
+
+```text
+Main CPU Clock
       X
 
 LSI
  ↓
 IWDG
  ↓
-Independent Counter</span></code></pre><p><span>따라서 main clock 쪽에 문제가 생겨도 watchdog은 독립적으로 동작할 수 있다.</span></p><div><hr></div><h1><span>3. Important Registers</span></h1>
+Independent Counter
+```
+
+따라서 main clock 쪽에 문제가 생겨도 watchdog은 독립적으로 동작할 수 있다.
+
+---
+
+# 3. Important Registers
+
 Register | 역할
 -- | --
 IWDG->KR | Watchdog key command
@@ -51,30 +102,67 @@ IWDG->RLR | Reload value
 IWDG->SR | Prescaler / reload update status
 RCC->CSR | Reset cause 확인
 
-<div><hr></div><h1><span>4. IWDG Key Register</span></h1><p><span>IWDG는 일반적인 control bit 대신 특별한 key 값을 </span><code><span>KR</span></code><span>에 write해서 제어한다.</span></p><pre><code><span>0xCCCC
+---
+
+# 4. IWDG Key Register
+
+IWDG는 일반적인 control bit 대신 특별한 key 값을 `KR`에 write해서 제어한다.
+
+```text
+0xCCCC
 → IWDG Start
 
 0x5555
 → PR / RLR Write Access Enable
 
 0xAAAA
-→ Counter Reload</span></code></pre><p><span>즉:</span></p><pre><code><span>START
+→ Counter Reload
+```
+
+즉:
+
+```text
+START
 0xCCCC
 
 CONFIG UNLOCK
 0x5555
 
 FEED / RELOAD
-0xAAAA</span></code></pre><p><span>로 기억하면 된다.</span></p><div><hr></div><h1><span>5. Timeout Calculation</span></h1><p><span>공식:</span></p><pre><code><span>Timeout
+0xAAAA
+```
+
+로 기억하면 된다.
+
+---
+
+# 5. Timeout Calculation
+
+공식:
+
+```text
+Timeout
 ≈
 Prescaler × (RLR + 1)
 ─────────────────────
-      LSI Clock</span></code></pre><p><span>이번 실습:</span></p><pre><code><span>LSI ≈ 32 kHz
+      LSI Clock
+```
+
+이번 실습:
+
+```text
+LSI ≈ 32 kHz
 
 Prescaler = /32
 
 RLR = 0xFFF
-    = 4095</span></code></pre><p><span>따라서:</span></p><pre><code><span>32 × (4095 + 1)
+    = 4095
+```
+
+따라서:
+
+```text
+32 × (4095 + 1)
 ────────────────
      32000
 
@@ -83,13 +171,69 @@ RLR = 0xFFF
 ─────────
   32000
 
-≈ 4.096 sec</span></code></pre><p><span>즉 약:</span></p><pre><code><span>4.1 seconds</span></code></pre><p><span>동안 reload가 없으면 reset이 발생한다.</span></p><div><hr></div><h1><span>6. Why </span><code><span>/32</span></code><span>?</span></h1><p><span>처음 원서 설정은:</span></p><pre><code><span>Prescaler = /4</span></code></pre><p><span>였다.</span></p><p><span>계산:</span></p><pre><code><span>4 × 4096
+≈ 4.096 sec
+```
+
+즉 약:
+
+```text
+4.1 seconds
+```
+
+동안 reload가 없으면 reset이 발생한다.
+
+---
+
+# 6. Why `/32`?
+
+처음 원서 설정은:
+
+```text
+Prescaler = /4
+```
+
+였다.
+
+계산:
+
+```text
+4 × 4096
 ────────
  32000
 
-≈ 0.512 sec</span></code></pre><p><span>즉 약 0.5초다.</span></p><p><span>실기에서는 이 값이 너무 짧아서 IWDG reset 직후 사용자가 버튼을 누르기도 전에 다시 timeout이 발생해 </span><strong><span>재reset loop</span></strong><span>가 발생했다.</span></p><p><span>중간에:</span></p><pre><code><span>/256
-→ 약 33초</span></code></pre><p><span>도 시험했지만 너무 길었다.</span></p><p><span>최종:</span></p><pre><code><span>/32
-→ 약 4.1초</span></code></pre><p><span>로 결정했다.</span></p><div><hr></div><h1><span>7. Practice Code</span></h1><p><span>Project:</span></p><pre><code><span>Inc/
+≈ 0.512 sec
+```
+
+즉 약 0.5초다.
+
+실기에서는 이 값이 너무 짧아서 IWDG reset 직후 사용자가 버튼을 누르기도 전에 다시 timeout이 발생해 **재reset loop**가 발생했다.
+
+중간에:
+
+```text
+/256
+→ 약 33초
+```
+
+도 시험했지만 너무 길었다.
+
+최종:
+
+```text
+/32
+→ 약 4.1초
+```
+
+로 결정했다.
+
+---
+
+# 7. Practice Code
+
+Project:
+
+```text
+Inc/
 ├── gpio.h
 ├── gpio_exti.h
 ├── iwdg.h
@@ -100,10 +244,20 @@ Src/
 ├── gpio_exti.c
 ├── iwdg.c
 ├── uart.c
-└── main.c</span></code></pre><p><span>Ch07 GPIO, Ch10 UART, Ch14 EXTI 코드를 재사용한다.</span></p><div><hr></div><h1><span>8. </span><code><span>iwdg.h</span></code></h1><pre><code><span>#ifndef IWDG_H__
+└── main.c
+```
+
+Ch07 GPIO, Ch10 UART, Ch14 EXTI 코드를 재사용한다.
+
+---
+
+# 8. `iwdg.h`
+
+```c
+#ifndef IWDG_H__
 #define IWDG_H__
 
-#include &lt;stdint.h&gt;
+#include <stdint.h>
 #include "stm32f4xx.h"
 
 /*
@@ -111,8 +265,8 @@ Src/
  * IWDG Reload Key
  * ============================================================
  *
- * Writing 0xAAAA to IWDG-&gt;KR reloads the watchdog
- * counter from IWDG-&gt;RLR.
+ * Writing 0xAAAA to IWDG->KR reloads the watchdog
+ * counter from IWDG->RLR.
  *
  * Application code uses this periodically to tell
  * the watchdog:
@@ -127,7 +281,15 @@ Src/
  */
 void iwdg_init(void);
 
-#endif /* IWDG_H__ */</span></code></pre><div><hr></div><h1><span>9. </span><code><span>iwdg.c</span></code></h1><pre><code><span>#include "iwdg.h"
+#endif /* IWDG_H__ */
+```
+
+---
+
+# 9. `iwdg.c`
+
+```c
+#include "iwdg.h"
 
 /*
  * ============================================================
@@ -147,8 +309,8 @@ void iwdg_init(void);
 /*
  * Unlock write access to:
  *
- *     IWDG-&gt;PR
- *     IWDG-&gt;RLR
+ *     IWDG->PR
+ *     IWDG->RLR
  */
 #define IWDG_KEY_WR_ACCESS_ENABLE  0x00005555U
 
@@ -211,7 +373,7 @@ void iwdg_init(void)
      *
      * Once started, IWDG begins counting down.
      */
-    IWDG-&gt;KR = IWDG_KEY_ENABLE;
+    IWDG->KR = IWDG_KEY_ENABLE;
 
 
     /*
@@ -224,7 +386,7 @@ void iwdg_init(void)
      * The prescaler and reload registers are protected
      * against accidental modification.
      */
-    IWDG-&gt;KR = IWDG_KEY_WR_ACCESS_ENABLE;
+    IWDG->KR = IWDG_KEY_WR_ACCESS_ENABLE;
 
 
     /*
@@ -238,7 +400,7 @@ void iwdg_init(void)
      *
      *     /32
      */
-    IWDG-&gt;PR = IWDG_PRESCALER_32;
+    IWDG->PR = IWDG_PRESCALER_32;
 
 
     /*
@@ -254,7 +416,7 @@ void iwdg_init(void)
      *
      *     ≈ 4.096 seconds
      */
-    IWDG-&gt;RLR = IWDG_RELOAD_VAL;
+    IWDG->RLR = IWDG_RELOAD_VAL;
 
 
     /*
@@ -262,7 +424,7 @@ void iwdg_init(void)
      * Step 5. Wait Until PR / RLR Update Completes
      * --------------------------------------------------------
      *
-     * IWDG-&gt;SR contains:
+     * IWDG->SR contains:
      *
      *     PVU
      *     RVU
@@ -290,7 +452,7 @@ void iwdg_init(void)
      * From here the approximately 4.1-second
      * timeout is active.
      */
-    IWDG-&gt;KR = IWDG_KEY_RELOAD;
+    IWDG->KR = IWDG_KEY_RELOAD;
 }
 
 
@@ -320,7 +482,7 @@ static uint8_t isIwdg_ready(void)
      *     PR / RLR configuration is ready.
      */
     if (READ_BIT(
-            IWDG-&gt;SR,
+            IWDG->SR,
             IWDG_SR_PVU | IWDG_SR_RVU
         ) == 0U)
     {
@@ -328,13 +490,39 @@ static uint8_t isIwdg_ready(void)
     }
 
     return 0U;
-}</span></code></pre><p><span>원본 한 줄 형태:</span></p><pre><code><span>return (uint8_t)(
-    (READ_BIT(IWDG-&gt;SR,
+}
+```
+
+원본 한 줄 형태:
+
+```text
+return (uint8_t)(
+    (READ_BIT(IWDG->SR,
               IWDG_SR_PVU | IWDG_SR_RVU) == 0U)
     ? 1U
     : 0U
-);</span></code></pre><p><span>와 동일하다.</span></p><div><hr></div><h1><span>10. Why Wait for </span><code><span>PVU / RVU</span></code><span>?</span></h1><p><span>다음 코드를 썼다고 해서:</span></p><pre><code><span>IWDG-&gt;PR  = IWDG_PRESCALER_32;
-IWDG-&gt;RLR = IWDG_RELOAD_VAL;</span></code></pre><p><span>IWDG 내부 counter logic에 즉시 반영됐다고 가정하면 안 된다.</span></p><p><span>Hardware 내부에서는:</span></p><pre><code><span>CPU Register Write
+);
+```
+
+와 동일하다.
+
+---
+
+# 10. Why Wait for `PVU / RVU`?
+
+다음 코드를 썼다고 해서:
+
+```c
+IWDG->PR  = IWDG_PRESCALER_32;
+IWDG->RLR = IWDG_RELOAD_VAL;
+```
+
+IWDG 내부 counter logic에 즉시 반영됐다고 가정하면 안 된다.
+
+Hardware 내부에서는:
+
+```text
+CPU Register Write
        ↓
 Update in progress
        ↓
@@ -342,9 +530,33 @@ PVU / RVU = 1
        ↓
 Internal configuration updated
        ↓
-PVU / RVU = 0</span></code></pre><p><span>과정이 있을 수 있다.</span></p><p><span>그래서:</span></p><pre><code><span>while (isIwdg_ready() != 1U)
+PVU / RVU = 0
+```
+
+과정이 있을 수 있다.
+
+그래서:
+
+```c
+while (isIwdg_ready() != 1U)
 {
-}</span></code></pre><p><span>를 사용한다.</span></p><div><hr></div><h1><span>11. </span><code><span>main.c</span></code></h1><blockquote><p><strong><span>Wiki correction 1</span></strong></p><p><span>기존 실습 코드에는 </span><code><span>uint8_t g_btn_press;</span></code><span>로 기록되어 있었다.</span></p><p><span>이 변수는 </span><strong><span>ISR에서 write하고 main에서 read</span></strong><span>하므로 최종 Wiki에서는 compiler에게 비동기 변경 가능성을 명확히 알리기 위해 </span><code><span>volatile</span></code><span>을 사용한다.</span></p></blockquote><pre><code><span>#include &lt;stdint.h&gt;
+}
+```
+
+를 사용한다.
+
+---
+
+# 11. `main.c`
+
+> **Wiki correction 1**
+>
+> 기존 실습 코드에는 `uint8_t g_btn_press;`로 기록되어 있었다.
+>
+> 이 변수는 **ISR에서 write하고 main에서 read**하므로 최종 Wiki에서는 compiler에게 비동기 변경 가능성을 명확히 알리기 위해 `volatile`을 사용한다.
+
+```c
+#include <stdint.h>
 
 #include "gpio.h"
 #include "gpio_exti.h"
@@ -425,7 +637,7 @@ int main(void)
      * Step 4. Check Previous Reset Cause
      * --------------------------------------------------------
      *
-     * RCC-&gt;CSR retains information that tells us
+     * RCC->CSR retains information that tells us
      * why the MCU was reset.
      *
      * If IWDGRSTF is set:
@@ -475,7 +687,7 @@ int main(void)
              *
              * This prevents the watchdog from reaching zero.
              */
-            IWDG-&gt;KR = IWDG_KEY_RELOAD;
+            IWDG->KR = IWDG_KEY_RELOAD;
 
 
             /*
@@ -495,7 +707,7 @@ int main(void)
              * deleting an empty loop during optimization.
              */
             for (volatile int i = 0;
-                 i &lt; 90000;
+                 i < 90000;
                  i++)
             {
             }
@@ -530,7 +742,15 @@ int main(void)
          * No software reset instruction is executed.
          */
     }
-}</span></code></pre><div><hr></div><h1><span>12. </span><code><span>check_reset_source()</span></code></h1><pre><code><span>static void check_reset_source(void)
+}
+```
+
+---
+
+# 12. `check_reset_source()`
+
+```c
+static void check_reset_source(void)
 {
     /*
      * --------------------------------------------------------
@@ -544,7 +764,7 @@ int main(void)
      * means the previous system reset was
      * generated by the Independent Watchdog.
      */
-    if ((RCC-&gt;CSR &amp; RCC_CSR_IWDGRSTF)
+    if ((RCC->CSR & RCC_CSR_IWDGRSTF)
         == RCC_CSR_IWDGRSTF)
     {
         /*
@@ -559,7 +779,7 @@ int main(void)
          * If this is not cleared, a later reset could
          * incorrectly appear to have been caused by IWDG.
          */
-        RCC-&gt;CSR = RCC_CSR_RMVF;
+        RCC->CSR = RCC_CSR_RMVF;
 
 
         /*
@@ -605,7 +825,15 @@ int main(void)
          */
         g_btn_press = 0U;
     }
-}</span></code></pre><div><hr></div><h1><span>13. EXTI Callback</span></h1><pre><code><span>static void exti_callback(void)
+}
+```
+
+---
+
+# 13. EXTI Callback
+
+```c
+static void exti_callback(void)
 {
     /*
      * Do only the minimum work inside the ISR path.
@@ -614,14 +842,32 @@ int main(void)
      * after seeing this flag.
      */
     g_btn_press = 1U;
-}</span></code></pre><div><hr></div><h1><span>14. EXTI Handler</span></h1><blockquote><p><strong><span>Wiki correction 2</span></strong></p><p><span>기존 실습 기록:</span></p><pre><code><span>EXTI-&gt;PR |= LINE13;</span></code></pre><p><span>Ch14에서 정리했듯 </span><code><span>EXTI-&gt;PR</span></code><span>은 W1C register이므로 최종 Wiki에서는 직접 assignment를 사용한다.</span></p></blockquote><pre><code><span>void EXTI15_10_IRQHandler(void)
+}
+```
+
+---
+
+# 14. EXTI Handler
+
+> **Wiki correction 2**
+>
+> 기존 실습 기록:
+>
+> ```c
+> EXTI->PR |= LINE13;
+> ```
+>
+> Ch14에서 정리했듯 `EXTI->PR`은 W1C register이므로 최종 Wiki에서는 직접 assignment를 사용한다.
+
+```c
+void EXTI15_10_IRQHandler(void)
 {
     /*
      * EXTI10 ~ EXTI15 share one IRQ handler.
      *
      * Confirm that EXTI13 caused this interrupt.
      */
-    if ((EXTI-&gt;PR &amp; LINE13) != 0U)
+    if ((EXTI->PR & LINE13) != 0U)
     {
         /*
          * Clear EXTI13 pending bit.
@@ -630,7 +876,7 @@ int main(void)
          *
          *     Write 1 → Clear
          */
-        EXTI-&gt;PR = LINE13;
+        EXTI->PR = LINE13;
 
 
         /*
@@ -638,7 +884,15 @@ int main(void)
          */
         exti_callback();
     }
-}</span></code></pre><div><hr></div><h1><span>15. Normal Runtime Flow</span></h1><pre><code><span>Power On
+}
+```
+
+---
+
+# 15. Normal Runtime Flow
+
+```text
+Power On
    ↓
 UART Init
    ↓
@@ -658,7 +912,13 @@ IWDG Init
 │ Delay                 │
 │                       │
 │ Repeat                │
-└───────────────────────┘</span></code></pre><p><span>Watchdog counter는 매 loop마다:</span></p><pre><code><span>Reload
+└───────────────────────┘
+```
+
+Watchdog counter는 매 loop마다:
+
+```text
+Reload
  ↓
 0xFFF
  ↓
@@ -666,7 +926,21 @@ Counting...
  ↓
 Reload
  ↓
-0xFFF</span></code></pre><p><span>가 반복된다.</span></p><p><span>따라서 reset되지 않는다.</span></p><div><hr></div><h1><span>16. Failure Simulation Flow</span></h1><p><span>B1:</span></p><pre><code><span>B1 Press
+0xFFF
+```
+
+가 반복된다.
+
+따라서 reset되지 않는다.
+
+---
+
+# 16. Failure Simulation Flow
+
+B1:
+
+```text
+B1 Press
   ↓
 PC13 Rising Edge
   ↓
@@ -674,7 +948,13 @@ EXTI13
   ↓
 ISR
   ↓
-g_btn_press = 1</span></code></pre><p><span>main:</span></p><pre><code><span>g_btn_press == 1
+g_btn_press = 1
+```
+
+main:
+
+```text
+g_btn_press == 1
        ↓
 Skip Reload
        ↓
@@ -684,11 +964,37 @@ IWDG Counter
        ↓
 0
        ↓
-SYSTEM RESET</span></code></pre><div><hr></div><h1><span>17. Reset Cause Detection</span></h1><p><span>Reset이 발생하면 CPU는 다시:</span></p><pre><code><span>Reset_Handler
+SYSTEM RESET
+```
+
+---
+
+# 17. Reset Cause Detection
+
+Reset이 발생하면 CPU는 다시:
+
+```text
+Reset_Handler
  ↓
 Startup
  ↓
-main()</span></code></pre><p><span>부터 실행한다.</span></p><p><span>그러나 </span><code><span>RCC-&gt;CSR</span></code><span>에는 reset cause flag가 남아 있어서:</span></p><pre><code><span>RCC-&gt;CSR &amp; RCC_CSR_IWDGRSTF</span></code></pre><p><span>로 직전 reset 원인을 확인할 수 있다.</span></p><p><span>흐름:</span></p><pre><code><span>IWDG Timeout
+main()
+```
+
+부터 실행한다.
+
+그러나 `RCC->CSR`에는 reset cause flag가 남아 있어서:
+
+```text
+RCC->CSR & RCC_CSR_IWDGRSTF
+```
+
+로 직전 reset 원인을 확인할 수 있다.
+
+흐름:
+
+```text
+IWDG Timeout
     ↓
 Reset
     ↓
@@ -699,16 +1005,70 @@ check_reset_source()
 IWDGRSTF == 1
     ↓
 UART:
-RESET was caused by IWDG.....</span></code></pre><div><hr></div><h1><span>18. Why Clear Reset Flags?</span></h1><p><span>만약:</span></p><pre><code><span>RCC-&gt;CSR = RCC_CSR_RMVF;</span></code></pre><p><span>를 하지 않는다면 과거 reset 정보가 남을 수 있다.</span></p><p><span>그러면 나중에 다른 이유로 reset되어도:</span></p><pre><code><span>Previous IWDG Flag
-still present</span></code></pre><p><span>때문에 잘못된 reset cause를 판단할 수 있다.</span></p><p><span>따라서:</span></p><pre><code><span>Read Cause
+RESET was caused by IWDG.....
+```
+
+---
+
+# 18. Why Clear Reset Flags?
+
+만약:
+
+```c
+RCC->CSR = RCC_CSR_RMVF;
+```
+
+를 하지 않는다면 과거 reset 정보가 남을 수 있다.
+
+그러면 나중에 다른 이유로 reset되어도:
+
+```text
+Previous IWDG Flag
+still present
+```
+
+때문에 잘못된 reset cause를 판단할 수 있다.
+
+따라서:
+
+```text
+Read Cause
    ↓
 Handle Cause
    ↓
-Clear Cause Flags</span></code></pre><p><span>순서를 사용한다.</span></p><div><hr></div><h1><span>19. 실기에서 발견한 문제</span></h1><p><span>초기 설정:</span></p><pre><code><span>Prescaler = /4
-Timeout ≈ 0.5 sec</span></code></pre><p><span>이었다.</span></p><p><span>B1을 눌러 watchdog reset을 발생시켰더니 terminal에서:</span></p><pre><code><span>RESET was caused by IWDG.....
+Clear Cause Flags
+```
+
+순서를 사용한다.
+
+---
+
+# 19. 실기에서 발견한 문제
+
+초기 설정:
+
+```text
+Prescaler = /4
+Timeout ≈ 0.5 sec
+```
+
+이었다.
+
+B1을 눌러 watchdog reset을 발생시켰더니 terminal에서:
+
+```text
 RESET was caused by IWDG.....
 RESET was caused by IWDG.....
-...</span></code></pre><p><span>처럼 빠르게 반복되는 현상이 발생했다.</span></p><p><span>즉:</span></p><pre><code><span>IWDG Reset
+RESET was caused by IWDG.....
+...
+```
+
+처럼 빠르게 반복되는 현상이 발생했다.
+
+즉:
+
+```text
+IWDG Reset
  ↓
 main Restart
  ↓
@@ -720,42 +1080,252 @@ Before User Can Respond
  ↓
 IWDG Timeout Again
  ↓
-Reset</span></code></pre><p><span>이 반복됐다.</span></p><div><hr></div><h1><span>20. Timeout Tuning</span></h1><h3><span>First</span></h3><pre><code><span>/4
-≈ 0.5 sec</span></code></pre><p><span>문제:</span></p><pre><code><span>Too Short
-→ repeated reset</span></code></pre><h3><span>Second</span></h3><pre><code><span>/256
-≈ 33 sec</span></code></pre><p><span>문제:</span></p><pre><code><span>Too Long
-→ test takes too long</span></code></pre><h3><span>Final</span></h3><pre><code><span>/32
-≈ 4.1 sec</span></code></pre><p><span>결과:</span></p><pre><code><span>Long enough for user interaction
+Reset
+```
+
+이 반복됐다.
+
+---
+
+# 20. Timeout Tuning
+
+### First
+
+```text
+/4
+≈ 0.5 sec
+```
+
+문제:
+
+```text
+Too Short
+→ repeated reset
+```
+
+### Second
+
+```text
+/256
+≈ 33 sec
+```
+
+문제:
+
+```text
+Too Long
+→ test takes too long
+```
+
+### Final
+
+```text
+/32
+≈ 4.1 sec
+```
+
+결과:
+
+```text
+Long enough for user interaction
 +
-Short enough for practical test</span></code></pre><p><span>로 사용했다.</span></p><div><hr></div><h1><span>21. Why ISR Only Sets a Flag?</span></h1><p><span>Button interrupt가 발생했다고 ISR 안에서:</span></p><pre><code><span>UART
+Short enough for practical test
+```
+
+로 사용했다.
+
+---
+
+# 21. Why ISR Only Sets a Flag?
+
+Button interrupt가 발생했다고 ISR 안에서:
+
+```text
+UART
 Delay
-Complex Logic</span></code></pre><p><span>을 모두 수행하지 않는다.</span></p><p><span>현재 구조:</span></p><pre><code><span>ISR
+Complex Logic
+```
+
+을 모두 수행하지 않는다.
+
+현재 구조:
+
+```text
+ISR
  ↓
 g_btn_press = 1
  ↓
-Return</span></code></pre><p><span>main:</span></p><pre><code><span>Check flag
+Return
+```
+
+main:
+
+```text
+Check flag
  ↓
-Change application behavior</span></code></pre><p><span>이 방식은 ISR을 짧게 유지할 수 있다.</span></p><p><span>Ch14에서 바로 callback 안에서 UART를 실행했던 단순 구조보다 한 단계 더 실무적인 pattern이다.</span></p><div><hr></div><h1><span>22. Build Result</span></h1><p><span>실제 실습:</span></p><pre><code><span>Build    : PASS
+Change application behavior
+```
+
+이 방식은 ISR을 짧게 유지할 수 있다.
+
+Ch14에서 바로 callback 안에서 UART를 실행했던 단순 구조보다 한 단계 더 실무적인 pattern이다.
+
+---
+
+# 22. Build Result
+
+실제 실습:
+
+```text
+Build    : PASS
 Download : PASS
-Run      : PASS</span></code></pre><p><span>Program size:</span></p><pre><code><span>text = 1536 bytes
+Run      : PASS
+```
+
+Program size:
+
+```text
+text = 1536 bytes
 data = 0 bytes
-bss  = 2568 bytes</span></code></pre><p><span>경고 없이 build 완료.</span></p><div><hr></div><h1><span>23. Board Verification</span></h1><p><span>정상 동작:</span></p><pre><code><span>LD1 Toggle
+bss  = 2568 bytes
+```
+
+경고 없이 build 완료.
+
+---
+
+# 23. Board Verification
+
+정상 동작:
+
+```text
 LD1 Toggle
 LD1 Toggle
-...</span></code></pre><p><span>→ watchdog이 계속 reload되고 있음.</span></p><p><span>B1 press:</span></p><pre><code><span>B1 Press
+LD1 Toggle
+...
+```
+
+→ watchdog이 계속 reload되고 있음.
+
+B1 press:
+
+```text
+B1 Press
  ↓
 LED normal activity stops
  ↓
 approximately 4 sec
  ↓
-System Reset</span></code></pre><p><span>Reset 후:</span></p><pre><code><span>LD1 ON</span></code></pre><p><span>UART:</span></p><pre><code><span>RESET was caused by IWDG.....</span></code></pre><p><span>가 </span><strong><span>한 번 출력되는 것까지 확인</span></strong><span>했다.</span></p><p><span>다시 B1을 누르면 다음 cycle로 진행했다.</span></p><div><hr></div><h1><span>24. Debugger Verification</span></h1><h2><span>IWDG Prescaler</span></h2><p><span>확인:</span></p><pre><code><span>IWDG-&gt;PR</span></code></pre><p><span>Expected:</span></p><pre><code><span>0x3
-→ /32</span></code></pre><div><hr></div><h2><span>Reload Value</span></h2><p><span>확인:</span></p><pre><code><span>IWDG-&gt;RLR</span></code></pre><p><span>Expected:</span></p><pre><code><span>0xFFF</span></code></pre><div><hr></div><h2><span>Status</span></h2><p><span>확인:</span></p><pre><code><span>IWDG-&gt;SR</span></code></pre><p><span>configuration 완료 후:</span></p><pre><code><span>PVU = 0
-RVU = 0</span></code></pre><p><span>이어야 한다.</span></p><div><hr></div><h2><span>Reset Cause</span></h2><p><span>watchdog reset 후:</span></p><pre><code><span>RCC-&gt;CSR</span></code></pre><p><span>에서:</span></p><pre><code><span>IWDGRSTF = 1</span></code></pre><p><span>을 확인한다.</span></p><p><code><span>check_reset_source()</span></code><span>가 처리한 뒤 reset flag가 clear되는지도 확인한다.</span></p><div><hr></div><h1><span>25. Screenshots to Add</span></h1><pre><code><span>images/ch16_build.png
+System Reset
+```
+
+Reset 후:
+
+```text
+LD1 ON
+```
+
+UART:
+
+```text
+RESET was caused by IWDG.....
+```
+
+가 **한 번 출력되는 것까지 확인**했다.
+
+다시 B1을 누르면 다음 cycle로 진행했다.
+
+---
+
+# 24. Debugger Verification
+
+## IWDG Prescaler
+
+확인:
+
+```text
+IWDG->PR
+```
+
+Expected:
+
+```text
+0x3
+→ /32
+```
+
+---
+
+## Reload Value
+
+확인:
+
+```text
+IWDG->RLR
+```
+
+Expected:
+
+```text
+0xFFF
+```
+
+---
+
+## Status
+
+확인:
+
+```text
+IWDG->SR
+```
+
+configuration 완료 후:
+
+```text
+PVU = 0
+RVU = 0
+```
+
+이어야 한다.
+
+---
+
+## Reset Cause
+
+watchdog reset 후:
+
+```text
+RCC->CSR
+```
+
+에서:
+
+```text
+IWDGRSTF = 1
+```
+
+을 확인한다.
+
+`check_reset_source()`가 처리한 뒤 reset flag가 clear되는지도 확인한다.
+
+---
+
+# 25. Screenshots to Add
+
+```text
+images/ch16_build.png
 images/ch16_iwdg_registers.png
 images/ch16_normal_led.gif
 images/ch16_before_timeout.png
 images/ch16_reset_uart.png
-images/ch16_reset_flag.png</span></code></pre><p><span>가장 중요한 evidence:</span></p><pre><code><span>B1 Press
+images/ch16_reset_flag.png
+```
+
+가장 중요한 evidence:
+
+```text
+B1 Press
    ↓
 ~4 sec wait
    ↓
@@ -763,7 +1333,17 @@ System Reset
    ↓
 RCC IWDGRSTF
    ↓
-"RESET was caused by IWDG....."</span></code></pre><p><span>이다.</span></p><div><hr></div><h1><span>26. Key Points</span></h1><pre><code><span>LSI
+"RESET was caused by IWDG....."
+```
+
+이다.
+
+---
+
+# 26. Key Points
+
+```text
+LSI
  ↓
 IWDG Prescaler /32
  ↓
@@ -771,14 +1351,38 @@ IWDG Prescaler /32
  ↓
 RLR = 0xFFF
  ↓
-≈ 4.1 sec timeout</span></code></pre><p><span>정상 상태:</span></p><pre><code><span>0xAAAA
+≈ 4.1 sec timeout
+```
+
+정상 상태:
+
+```text
+0xAAAA
  ↓
 Reload
  ↓
-System Alive</span></code></pre><p><span>오류 상태:</span></p><pre><code><span>No Reload
+System Alive
+```
+
+오류 상태:
+
+```text
+No Reload
  ↓
 Counter = 0
  ↓
-Hardware Reset</span></code></pre><ul><li><p><span>IWDG는 LSI를 사용하는 독립 watchdog이다.</span></p></li><li><p><code><span>0xCCCC</span></code><span>는 IWDG start key다.</span></p></li><li><p><code><span>0x5555</span></code><span>는 PR/RLR write access enable key다.</span></p></li><li><p><code><span>0xAAAA</span></code><span>는 watchdog reload key다.</span></p></li><li><p><span>이번 실습은 </span><code><span>/32</span></code><span>, </span><code><span>RLR=0xFFF</span></code><span>를 사용해 약 4.1초 timeout을 구성했다.</span></p></li><li><p><span>PR/RLR 설정 후 </span><code><span>PVU/RVU</span></code><span>가 clear될 때까지 기다린다.</span></p></li><li><p><span>정상 software는 timeout 전에 주기적으로 </span><code><span>0xAAAA</span></code><span>를 write한다.</span></p></li><li><p><span>B1을 누르면 reload를 중지해 의도적으로 watchdog reset을 발생시킨다.</span></p></li><li><p><code><span>RCC-&gt;CSR.IWDGRSTF</span></code><span>로 직전 reset 원인을 확인한다.</span></p></li><li><p><span>확인 후 </span><code><span>RMVF</span></code><span>로 reset cause flags를 clear한다.</span></p></li><li><p><span>실제 board에서 </span><strong><span>watchdog timeout → hardware reset → reset cause UART 출력</span></strong><span>까지 검증 완료했다.</span></p></li><li><p><span>최종 Wiki에서는 ISR 공유 변수에 </span><code><span>volatile</span></code><span>, EXTI W1C clear에 direct assignment를 사용한다.</span></p></li></ul></body></html><!--EndFragment-->
-</body>
-</html>
+Hardware Reset
+```
+
+- IWDG는 LSI를 사용하는 독립 watchdog이다.
+- `0xCCCC`는 IWDG start key다.
+- `0x5555`는 PR/RLR write access enable key다.
+- `0xAAAA`는 watchdog reload key다.
+- 이번 실습은 `/32`, `RLR=0xFFF`를 사용해 약 4.1초 timeout을 구성했다.
+- PR/RLR 설정 후 `PVU/RVU`가 clear될 때까지 기다린다.
+- 정상 software는 timeout 전에 주기적으로 `0xAAAA`를 write한다.
+- B1을 누르면 reload를 중지해 의도적으로 watchdog reset을 발생시킨다.
+- `RCC->CSR.IWDGRSTF`로 직전 reset 원인을 확인한다.
+- 확인 후 `RMVF`로 reset cause flags를 clear한다.
+- 실제 board에서 **watchdog timeout → hardware reset → reset cause UART 출력**까지 검증 완료했다.
+- 최종 Wiki에서는 ISR 공유 변수에 `volatile`, EXTI W1C clear에 direct assignment를 사용한다.
