@@ -1,6 +1,11 @@
-<html>
-<body>
-<!--StartFragment--><html><head></head><body><h1><span>11. ADC — Analog-to-Digital Converter</span></h1><h2><span>Goal</span></h2><p><span>NUCLEO-F439ZI의 </span><strong><span>PA1 / ADC1_IN1</span></strong><span>에 입력되는 아날로그 전압을 12-bit ADC로 변환하고, 결과값을 USART3로 PC terminal에 출력한다.</span></p><pre><code><span>Analog Voltage
+# 11. ADC — Analog-to-Digital Converter
+
+## Goal
+
+NUCLEO-F439ZI의 **PA1 / ADC1\_IN1**에 입력되는 아날로그 전압을 12-bit ADC로 변환하고, 결과값을 USART3로 PC terminal에 출력한다.
+
+```text
+Analog Voltage
 0 ~ 3.3 V
      ↓
 PA1
@@ -13,23 +18,73 @@ ADC1_IN1
      ↓
 USART3
      ↓
-PC Terminal</span></code></pre><p><span>이번 실습의 핵심:</span></p><pre><code><span>PA1          → Analog Mode
+PC Terminal
+```
+
+이번 실습의 핵심:
+
+```text
+PA1          → Analog Mode
 ADC1 Channel → Channel 1
 Resolution   → 12-bit
 Mode         → Continuous Conversion
 Status       → EOC Polling
-Result       → ADC1-&gt;DR</span></code></pre><div><hr></div><h1><span>1. ADC 핵심</span></h1><p><span>CPU는 아날로그 전압 자체를 직접 처리하지 못한다.</span></p><p><span>ADC가:</span></p><pre><code><span>Analog Voltage
+Result       → ADC1->DR
+```
+
+---
+
+# 1. ADC 핵심
+
+CPU는 아날로그 전압 자체를 직접 처리하지 못한다.
+
+ADC가:
+
+```text
+Analog Voltage
        ↓
-Digital Number</span></code></pre><p><span>로 변환한다.</span></p><p><span>STM32F439ZI ADC를 12-bit로 사용할 경우:</span></p><pre><code><span>2^12
+Digital Number
+```
+
+로 변환한다.
+
+STM32F439ZI ADC를 12-bit로 사용할 경우:
+
+```text
+2^12
 =
-4096 levels</span></code></pre><p><span>따라서 결과 범위:</span></p><pre><code><span>0 ~ 4095</span></code></pre><p><span>이다.</span></p><p><span>대략적으로:</span></p><pre><code><span>0 V
+4096 levels
+```
+
+따라서 결과 범위:
+
+```text
+0 ~ 4095
+```
+
+이다.
+
+대략적으로:
+
+```text
+0 V
 → ADC ≈ 0
 
 1.65 V
 → ADC ≈ 2048
 
 3.3 V
-→ ADC ≈ 4095</span></code></pre><p><span>로 생각할 수 있다.</span></p><div><hr></div><h1><span>2. ADC Registers</span></h1><p><span>이번 코드에서 사용하는 register:</span></p>
+→ ADC ≈ 4095
+```
+
+로 생각할 수 있다.
+
+---
+
+# 2. ADC Registers
+
+이번 코드에서 사용하는 register:
+
 Register | 역할
 -- | --
 GPIOA->MODER | PA1을 Analog mode로 설정
@@ -40,7 +95,10 @@ ADC1->CR2 | ADC enable / continuous / conversion start
 ADC1->SR | ADC status
 ADC1->DR | Conversion result
 
-<p><span>주요 bit:</span></p><pre><code><span>CR2.ADON
+주요 bit:
+
+```text
+CR2.ADON
 → ADC Enable
 
 CR2.CONT
@@ -50,9 +108,33 @@ CR2.SWSTART
 → Software Start
 
 SR.EOC
-→ End Of Conversion</span></code></pre><div><hr></div><h1><span>3. Board Mapping</span></h1><p><span>이번 실습:</span></p><pre><code><span>PA1
+→ End Of Conversion
+```
+
+---
+
+# 3. Board Mapping
+
+이번 실습:
+
+```text
+PA1
  ↓
-ADC1_IN1</span></code></pre><p><span>원서 F411 예제와 F439ZI에서 이 실습에 필요한 </span><strong><span>PA1 → ADC1 channel 1 mapping과 기본 register programming 방식은 그대로 사용할 수 있었다.</span></strong></p><p><span>즉 Ch10 UART처럼 USART/pin을 크게 porting할 필요가 없었다.</span></p><div><hr></div><h1><span>4. Practice Code</span></h1><p><span>Project:</span></p><pre><code><span>Inc/
+ADC1_IN1
+```
+
+원서 F411 예제와 F439ZI에서 이 실습에 필요한 **PA1 → ADC1 channel 1 mapping과 기본 register programming 방식은 그대로 사용할 수 있었다.**
+
+즉 Ch10 UART처럼 USART/pin을 크게 porting할 필요가 없었다.
+
+---
+
+# 4. Practice Code
+
+Project:
+
+```text
+Inc/
 ├── adc.h
 ├── uart.h
 └── systick.h
@@ -61,10 +143,20 @@ Src/
 ├── adc.c
 ├── uart.c
 ├── systick.c
-└── main.c</span></code></pre><p><span>Ch10의 </span><code><span>uart.c</span></code><span>, Ch08의 </span><code><span>systick.c</span></code><span>를 그대로 재사용한다.</span></p><div><hr></div><h1><span>5. </span><code><span>adc.h</span></code></h1><pre><code><span>#ifndef ADC_H__
+└── main.c
+```
+
+Ch10의 `uart.c`, Ch08의 `systick.c`를 그대로 재사용한다.
+
+---
+
+# 5. `adc.h`
+
+```c
+#ifndef ADC_H__
 #define ADC_H__
 
-#include &lt;stdint.h&gt;
+#include <stdint.h>
 #include "stm32f4xx.h"
 
 /*
@@ -98,7 +190,15 @@ void start_conversion(void);
  */
 uint32_t adc_read(void);
 
-#endif</span></code></pre><div><hr></div><h1><span>6. </span><code><span>adc.c</span></code></h1><pre><code><span>#include "adc.h"
+#endif
+```
+
+---
+
+# 6. `adc.c`
+
+```c
+#include "adc.h"
 
 /*
  * ============================================================
@@ -113,7 +213,7 @@ uint32_t adc_read(void);
  *
  * PA1 belongs to GPIOA.
  */
-#define GPIOAEN         (1U &lt;&lt; 0)
+#define GPIOAEN         (1U << 0)
 
 
 /*
@@ -121,7 +221,7 @@ uint32_t adc_read(void);
  *
  * ADC1 peripheral clock enable.
  */
-#define ADC1EN          (1U &lt;&lt; 8)
+#define ADC1EN          (1U << 8)
 
 
 /*
@@ -142,13 +242,13 @@ uint32_t adc_read(void);
  *
  * Channel number = 1.
  */
-#define ADC_CH1         (1U &lt;&lt; 0)
+#define ADC_CH1         (1U << 0)
 
 
 /*
  * ADC sequence length.
  *
- * SQR1 L<span>[3:0]</span>:
+ * SQR1 L[3:0]:
  *
  *     0000
  *
@@ -175,7 +275,7 @@ uint32_t adc_read(void);
  * 0 → ADC disabled
  * 1 → ADC enabled
  */
-#define CR2_ADON        (1U &lt;&lt; 0)
+#define CR2_ADON        (1U << 0)
 
 
 /*
@@ -186,7 +286,7 @@ uint32_t adc_read(void);
  * 0 → one conversion
  * 1 → automatically start next conversion
  */
-#define CR2_CONT        (1U &lt;&lt; 1)
+#define CR2_CONT        (1U << 1)
 
 
 /*
@@ -197,7 +297,7 @@ uint32_t adc_read(void);
  * Setting this bit starts ADC conversion
  * through software.
  */
-#define CR2_SWSTART     (1U &lt;&lt; 30)
+#define CR2_SWSTART     (1U << 30)
 
 
 /*
@@ -214,7 +314,7 @@ uint32_t adc_read(void);
  * Hardware sets EOC when conversion finishes
  * and valid data is available in DR.
  */
-#define SR_EOC          (1U &lt;&lt; 1)
+#define SR_EOC          (1U << 1)
 
 
 /*
@@ -233,7 +333,7 @@ void pa1_adc_init(void)
      * PA1 cannot be configured until
      * GPIOA receives its peripheral clock.
      */
-    RCC-&gt;AHB1ENR |= GPIOAEN;
+    RCC->AHB1ENR |= GPIOAEN;
 
 
     /*
@@ -245,7 +345,7 @@ void pa1_adc_init(void)
      *
      * PA1:
      *
-     *     MODER<span>[3:2]</span>
+     *     MODER[3:2]
      *
      * GPIO mode:
      *
@@ -256,8 +356,8 @@ void pa1_adc_init(void)
      *
      * Therefore both bit2 and bit3 are set.
      */
-    GPIOA-&gt;MODER |= (1U &lt;&lt; 2);
-    GPIOA-&gt;MODER |= (1U &lt;&lt; 3);
+    GPIOA->MODER |= (1U << 2);
+    GPIOA->MODER |= (1U << 3);
 
 
     /*
@@ -265,15 +365,15 @@ void pa1_adc_init(void)
      *
      * Result:
      *
-     *     MODER<span>[3:2]</span> = 11
+     *     MODER[3:2] = 11
      *
      *     PA1 → Analog Mode
      *
      * When writing more defensive driver code,
      * clear-then-set can also be used:
      *
-     * GPIOA-&gt;MODER &amp;= ~(0x3U &lt;&lt; (1 * 2));
-     * GPIOA-&gt;MODER |=  (0x3U &lt;&lt; (1 * 2));
+     * GPIOA->MODER &= ~(0x3U << (1 * 2));
+     * GPIOA->MODER |=  (0x3U << (1 * 2));
      *
      * But this Wiki keeps the original practice
      * implementation above.
@@ -291,7 +391,7 @@ void pa1_adc_init(void)
      *
      *     ADC1EN = 1
      */
-    RCC-&gt;APB2ENR |= ADC1EN;
+    RCC->APB2ENR |= ADC1EN;
 
 
     /*
@@ -305,7 +405,7 @@ void pa1_adc_init(void)
      *
      * PA1 is connected to ADC1_IN1.
      */
-    ADC1-&gt;SQR3 = ADC_CH1;
+    ADC1->SQR3 = ADC_CH1;
 
 
     /*
@@ -315,11 +415,11 @@ void pa1_adc_init(void)
      *
      * Only one ADC channel is converted.
      *
-     * SQR1 L<span>[3:0]</span> = 0000
+     * SQR1 L[3:0] = 0000
      *
      * This represents sequence length = 1.
      */
-    ADC1-&gt;SQR1 = ADC_SEQ_LEN_1;
+    ADC1->SQR1 = ADC_SEQ_LEN_1;
 
 
     /*
@@ -331,7 +431,7 @@ void pa1_adc_init(void)
      *
      * ADC peripheral becomes active.
      */
-    ADC1-&gt;CR2 |= CR2_ADON;
+    ADC1->CR2 |= CR2_ADON;
 }
 
 
@@ -356,7 +456,7 @@ void start_conversion(void)
      * Therefore SWSTART does NOT need to be issued
      * every time adc_read() is called.
      */
-    ADC1-&gt;CR2 |= CR2_CONT;
+    ADC1->CR2 |= CR2_CONT;
 
 
     /*
@@ -372,7 +472,7 @@ void start_conversion(void)
      *
      * CONT mode keeps conversions running.
      */
-    ADC1-&gt;CR2 |= CR2_SWSTART;
+    ADC1->CR2 |= CR2_SWSTART;
 }
 
 
@@ -401,7 +501,7 @@ uint32_t adc_read(void)
      *
      * This is Polling / Busy Waiting.
      */
-    while (!(ADC1-&gt;SR &amp; SR_EOC))
+    while (!(ADC1->SR & SR_EOC))
     {
         /*
          * Wait for End Of Conversion.
@@ -414,15 +514,33 @@ uint32_t adc_read(void)
      * Step 2. Read Conversion Data
      * --------------------------------------------------------
      *
-     * ADC1-&gt;DR contains the digital conversion result.
+     * ADC1->DR contains the digital conversion result.
      *
      * In 12-bit mode:
      *
      *     minimum = 0
      *     maximum = 4095
      */
-    return ADC1-&gt;DR;
-}</span></code></pre><div><hr></div><h1><span>7. </span><code><span>main.c</span></code></h1><p><span>원본 Notion에는:</span></p><pre><code><span>uart_print_value(sensor_value);</span></code></pre><p><span>호출은 기록되어 있지만 </span><code><span>uart_print_value()</span></code><span>의 실제 함수 본문은 남아 있지 않다.</span></p><p><span>따라서 아래에서는 </span><strong><span>기존 </span></strong><code><strong><span>uart_write_string()</span></strong></code><strong><span>만 이용해 동일한 출력을 만들 수 있도록 Wiki용 helper를 보완</span></strong><span>했다.</span></p><pre><code><span>#include &lt;stdint.h&gt;
+    return ADC1->DR;
+}
+```
+
+---
+
+# 7. `main.c`
+
+원본 Notion에는:
+
+```text
+uart_print_value(sensor_value);
+```
+
+호출은 기록되어 있지만 `uart_print_value()`의 실제 함수 본문은 남아 있지 않다.
+
+따라서 아래에서는 **기존** `uart_write_string()`**만 이용해 동일한 출력을 만들 수 있도록 Wiki용 helper를 보완**했다.
+
+```c
+#include <stdint.h>
 
 #include "adc.h"
 #include "systick.h"
@@ -466,7 +584,7 @@ static void uart_write_uint32(uint32_t value)
      *
      * = 10 digits
      */
-    char buffer<span>[10]</span>;
+    char buffer[10];
 
     uint32_t i = 0;
 
@@ -505,9 +623,9 @@ static void uart_write_uint32(uint32_t value)
      *
      *     '3' '2' '1'
      */
-    while ((value &gt; 0U) &amp;&amp; (i &lt; sizeof(buffer)))
+    while ((value > 0U) && (i < sizeof(buffer)))
     {
-        buffer<span>[i]</span> = (char)('0' + (value % 10U));
+        buffer[i] = (char)('0' + (value % 10U));
 
         value /= 10U;
 
@@ -519,14 +637,14 @@ static void uart_write_uint32(uint32_t value)
      * Send the buffer backwards so the digits
      * appear in normal order.
      */
-    while (i &gt; 0U)
+    while (i > 0U)
     {
-        char out<span>[2]</span>;
+        char out[2];
 
         i--;
 
-        out<span>[0]</span> = buffer<span>[i]</span>;
-        out<span>[1]</span> = '\0';
+        out[0] = buffer[i];
+        out[1] = '\0';
 
         uart_write_string(out);
     }
@@ -643,7 +761,15 @@ int main(void)
          */
         systick_msec_delay(200);
     }
-}</span></code></pre><div><hr></div><h1><span>8. ADC Initialization Flow</span></h1><pre><code><span>pa1_adc_init()
+}
+```
+
+---
+
+# 8. ADC Initialization Flow
+
+```text
+pa1_adc_init()
       │
       ├── GPIOA Clock Enable
       │
@@ -655,10 +781,24 @@ int main(void)
       │
       ├── Sequence Length → 1
       │
-      └── ADON = 1</span></code></pre><p><span>그다음:</span></p><pre><code><span>start_conversion()
+      └── ADON = 1
+```
+
+그다음:
+
+```text
+start_conversion()
       │
       ├── CONT = 1
-      └── SWSTART = 1</span></code></pre><div><hr></div><h1><span>9. Runtime Flow</span></h1><pre><code><span>ADC continuously converting
+      └── SWSTART = 1
+```
+
+---
+
+# 9. Runtime Flow
+
+```text
+ADC continuously converting
        │
        ▼
 Analog Voltage on PA1
@@ -673,7 +813,7 @@ ADC Conversion
 EOC = 1
        │
        ▼
-ADC1-&gt;DR
+ADC1->DR
        │
        ▼
 sensor_value
@@ -682,25 +822,127 @@ sensor_value
 USART3
        │
        ▼
-PC Terminal</span></code></pre><div><hr></div><h1><span>10. Why Analog Mode?</span></h1><p><span>PA1을 ADC input으로 사용할 때:</span></p><pre><code><span>GPIOA-&gt;MODER</span></code></pre><p><span>를:</span></p><pre><code><span>11</span></code></pre><p><span>로 설정한다.</span></p><p><span>즉:</span></p><pre><code><span>PA1
-→ Analog Mode</span></code></pre><p><span>이다.</span></p><p><span>GPIO digital input/output logic 대신 analog peripheral이 pin의 voltage를 사용할 수 있도록 한다.</span></p><div><hr></div><h1><span>11. Why Channel 1?</span></h1><p><span>STM32 ADC는 여러 analog channel 중 어떤 것을 변환할지 선택해야 한다.</span></p><p><span>이번 연결:</span></p><pre><code><span>PA1
+PC Terminal
+```
+
+---
+
+# 10. Why Analog Mode?
+
+PA1을 ADC input으로 사용할 때:
+
+```text
+GPIOA->MODER
+```
+
+를:
+
+```text
+11
+```
+
+로 설정한다.
+
+즉:
+
+```text
+PA1
+→ Analog Mode
+```
+
+이다.
+
+GPIO digital input/output logic 대신 analog peripheral이 pin의 voltage를 사용할 수 있도록 한다.
+
+---
+
+# 11. Why Channel 1?
+
+STM32 ADC는 여러 analog channel 중 어떤 것을 변환할지 선택해야 한다.
+
+이번 연결:
+
+```text
+PA1
 =
 ADC1_IN1
 =
-ADC Channel 1</span></code></pre><p><span>따라서:</span></p><pre><code><span>ADC1-&gt;SQR3 = ADC_CH1;</span></code></pre><p><span>을 사용한다.</span></p><div><hr></div><h1><span>12. Conversion Sequence</span></h1><p><span>ADC는 여러 channel을 순서대로 변환할 수도 있다.</span></p><p><span>예:</span></p><pre><code><span>Channel 1
+ADC Channel 1
+```
+
+따라서:
+
+```c
+ADC1->SQR3 = ADC_CH1;
+```
+
+을 사용한다.
+
+---
+
+# 12. Conversion Sequence
+
+ADC는 여러 channel을 순서대로 변환할 수도 있다.
+
+예:
+
+```text
+Channel 1
 ↓
 Channel 3
 ↓
 Channel 7
 ↓
-...</span></code></pre><p><span>하지만 이번 실습은 channel 하나만 사용한다.</span></p><pre><code><span>Sequence:
+...
+```
+
+하지만 이번 실습은 channel 하나만 사용한다.
+
+```text
+Sequence:
 
 SQ1
  ↓
-Channel 1</span></code></pre><p><span>그래서:</span></p><pre><code><span>ADC1-&gt;SQR1 = ADC_SEQ_LEN_1;</span></code></pre><p><span>즉:</span></p><pre><code><span>Sequence Length = 1</span></code></pre><p><span>로 설정한다.</span></p><div><hr></div><h1><span>13. Continuous Conversion</span></h1><p><span>핵심:</span></p><pre><code><span>ADC1-&gt;CR2 |= CR2_CONT;
-ADC1-&gt;CR2 |= CR2_SWSTART;</span></code></pre><p><span>처음:</span></p><pre><code><span>SWSTART
+Channel 1
+```
+
+그래서:
+
+```c
+ADC1->SQR1 = ADC_SEQ_LEN_1;
+```
+
+즉:
+
+```text
+Sequence Length = 1
+```
+
+로 설정한다.
+
+---
+
+# 13. Continuous Conversion
+
+핵심:
+
+```c
+ADC1->CR2 |= CR2_CONT;
+ADC1->CR2 |= CR2_SWSTART;
+```
+
+처음:
+
+```text
+SWSTART
    ↓
-Conversion #1</span></code></pre><p><span>Conversion #1이 끝나면:</span></p><pre><code><span>CONT = 1
+Conversion #1
+```
+
+Conversion #1이 끝나면:
+
+```text
+CONT = 1
    ↓
 Conversion #2
    ↓
@@ -708,9 +950,35 @@ Conversion #3
    ↓
 Conversion #4
    ↓
-...</span></code></pre><p><span>자동으로 계속 진행된다.</span></p><p><span>따라서 main loop에서 매번:</span></p><pre><code><span>ADC1-&gt;CR2 |= CR2_SWSTART;</span></code></pre><p><span>할 필요가 없다.</span></p><div><hr></div><h1><span>14. EOC Polling</span></h1><p><span>핵심 코드:</span></p><pre><code><span>while (!(ADC1-&gt;SR &amp; SR_EOC))
+...
+```
+
+자동으로 계속 진행된다.
+
+따라서 main loop에서 매번:
+
+```c
+ADC1->CR2 |= CR2_SWSTART;
+```
+
+할 필요가 없다.
+
+---
+
+# 14. EOC Polling
+
+핵심 코드:
+
+```c
+while (!(ADC1->SR & SR_EOC))
 {
-}</span></code></pre><p><span>의미:</span></p><pre><code><span>Conversion started
+}
+```
+
+의미:
+
+```text
+Conversion started
        ↓
 EOC = 0
        ↓
@@ -720,7 +988,21 @@ Conversion complete
        ↓
 EOC = 1
        ↓
-Read DR</span></code></pre><p><span>Ch10 UART의:</span></p><pre><code><span>while (!(USART3-&gt;SR &amp; SR_TXE))</span></code></pre><p><span>와 구조적으로 매우 비슷하다.</span></p><p><span>공통 pattern:</span></p><pre><code><span>Check Status Flag
+Read DR
+```
+
+Ch10 UART의:
+
+```c
+while (!(USART3->SR & SR_TXE))
+```
+
+와 구조적으로 매우 비슷하다.
+
+공통 pattern:
+
+```text
+Check Status Flag
        ↓
 Not Ready?
        ↓
@@ -728,9 +1010,33 @@ Wait
        ↓
 Ready?
        ↓
-Access Data Register</span></code></pre><p><span>이것이 bare-metal peripheral programming에서 매우 자주 나오는 방식이다.</span></p><div><hr></div><h1><span>15. ADC Digital Value</span></h1><p><span>12-bit ADC:</span></p><pre><code><span>0 ~ 4095</span></code></pre><p><span>전압과 결과의 이상적인 관계는 대략:</span></p><pre><code><span>ADC Value
+Access Data Register
+```
+
+이것이 bare-metal peripheral programming에서 매우 자주 나오는 방식이다.
+
+---
+
+# 15. ADC Digital Value
+
+12-bit ADC:
+
+```text
+0 ~ 4095
+```
+
+전압과 결과의 이상적인 관계는 대략:
+
+```text
+ADC Value
 ≈
-(VIN / VREF) × 4095</span></code></pre><p><span>예를 들어 VREF를 3.3V로 가정하면:</span></p><pre><code><span>VIN = 0 V
+(VIN / VREF) × 4095
+```
+
+예를 들어 VREF를 3.3V로 가정하면:
+
+```text
+VIN = 0 V
 → 0
 
 VIN ≈ 0.825 V
@@ -743,32 +1049,188 @@ VIN ≈ 2.475 V
 → ≈ 3071
 
 VIN ≈ 3.3 V
-→ ≈ 4095</span></code></pre><p><span>실제 측정값은 전원, reference, noise 등에 따라 약간 달라질 수 있다.</span></p><div><hr></div><h1><span>16. Why </span><code><span>DR</span></code><span>?</span></h1><p><span>변환이 끝나면 ADC hardware가 결과를:</span></p><pre><code><span>ADC1-&gt;DR</span></code></pre><p><span>에 저장한다.</span></p><p><span>따라서:</span></p><pre><code><span>return ADC1-&gt;DR;</span></code></pre><p><span>이:</span></p><pre><code><span>Analog Input
+→ ≈ 4095
+```
+
+실제 측정값은 전원, reference, noise 등에 따라 약간 달라질 수 있다.
+
+---
+
+# 16. Why `DR`?
+
+변환이 끝나면 ADC hardware가 결과를:
+
+```text
+ADC1->DR
+```
+
+에 저장한다.
+
+따라서:
+
+```text
+return ADC1->DR;
+```
+
+이:
+
+```text
+Analog Input
      ↓
 ADC Hardware
      ↓
 Digital Result Register
      ↓
-CPU</span></code></pre><p><span>의 마지막 단계다.</span></p><div><hr></div><h1><span>17. Polling Limitation</span></h1><p><span>현재 코드는:</span></p><pre><code><span>while (!(ADC1-&gt;SR &amp; SR_EOC))
+CPU
+```
+
+의 마지막 단계다.
+
+---
+
+# 17. Polling Limitation
+
+현재 코드는:
+
+```c
+while (!(ADC1->SR & SR_EOC))
 {
-}</span></code></pre><p><span>로 CPU가 conversion 완료를 기다린다.</span></p><p><span>즉:</span></p><pre><code><span>ADC Working
+}
+```
+
+로 CPU가 conversion 완료를 기다린다.
+
+즉:
+
+```text
+ADC Working
     +
-CPU Waiting</span></code></pre><p><span>구조다.</span></p><p><span>이후에는:</span></p><pre><code><span>ADC Interrupt
-DMA</span></code></pre><p><span>를 사용하면 CPU가 직접 매 conversion마다 기다리지 않아도 된다.</span></p><p><span>특히 Ch17 DMA에서 ADC와 연결할 수 있는 구조로 확장 가능하다.</span></p><div><hr></div><h1><span>18. Build Result</span></h1><p><span>기존 실습 기록:</span></p><pre><code><span>text = 1420 bytes
+CPU Waiting
+```
+
+구조다.
+
+이후에는:
+
+```text
+ADC Interrupt
+DMA
+```
+
+를 사용하면 CPU가 직접 매 conversion마다 기다리지 않아도 된다.
+
+특히 Ch17 DMA에서 ADC와 연결할 수 있는 구조로 확장 가능하다.
+
+---
+
+# 18. Build Result
+
+기존 실습 기록:
+
+```text
+text = 1420 bytes
 data = 0 bytes
-bss  = 2560 bytes</span></code></pre><p><span>그리고 실제 NUCLEO-F439ZI에서 build/download/run을 수행했으며, 포텐셔미터 입력 변화에 따라 UART의 ADC 값이 대략 </span><code><span>0 ~ 4095</span></code><span> 범위에서 변하는 것을 확인했다.</span></p><div><hr></div><h1><span>19. Verification</span></h1><h2><span>1. Build</span></h2><pre><code><span>make clean
-make</span></code></pre><p><span>Expected:</span></p><pre><code><span>Build PASS
+bss  = 2560 bytes
+```
+
+그리고 실제 NUCLEO-F439ZI에서 build/download/run을 수행했으며, 포텐셔미터 입력 변화에 따라 UART의 ADC 값이 대략 `0 ~ 4095` 범위에서 변하는 것을 확인했다.
+
+---
+
+# 19. Verification
+
+## 1. Build
+
+```bash
+make clean
+make
+```
+
+Expected:
+
+```text
+Build PASS
 
 text = 1420
 data = 0
-bss  = 2560</span></code></pre><div><hr></div><h2><span>2. GPIO Register</span></h2><p><span>Debugger:</span></p><pre><code><span>GPIOA-&gt;MODER</span></code></pre><p><span>PA1 field:</span></p><pre><code><span>MODER<span>[3:2]</span>
+bss  = 2560
+```
+
+---
+
+## 2. GPIO Register
+
+Debugger:
+
+```text
+GPIOA->MODER
+```
+
+PA1 field:
+
+```text
+MODER[3:2]
 =
-11</span></code></pre><p><span>Expected:</span></p><pre><code><span>PA1 = Analog Mode</span></code></pre><div><hr></div><h2><span>3. ADC Sequence</span></h2><p><span>확인:</span></p><pre><code><span>ADC1-&gt;SQR3
-ADC1-&gt;SQR1</span></code></pre><p><span>Expected:</span></p><pre><code><span>SQ1 = Channel 1
-Sequence Length = 1</span></code></pre><div><hr></div><h2><span>4. ADC Control</span></h2><p><span>확인:</span></p><pre><code><span>ADC1-&gt;CR2</span></code></pre><p><span>Expected:</span></p><pre><code><span>ADON    = 1
+11
+```
+
+Expected:
+
+```text
+PA1 = Analog Mode
+```
+
+---
+
+## 3. ADC Sequence
+
+확인:
+
+```text
+ADC1->SQR3
+ADC1->SQR1
+```
+
+Expected:
+
+```text
+SQ1 = Channel 1
+Sequence Length = 1
+```
+
+---
+
+## 4. ADC Control
+
+확인:
+
+```text
+ADC1->CR2
+```
+
+Expected:
+
+```text
+ADON    = 1
 CONT    = 1
-SWSTART = conversion started</span></code></pre><div><hr></div><h2><span>5. ADC Result</span></h2><p><span>Watch:</span></p><pre><code><span>ADC1-&gt;DR
-sensor_value</span></code></pre><p><span>포텐셔미터를 움직일 때:</span></p><pre><code><span>0
+SWSTART = conversion started
+```
+
+---
+
+## 5. ADC Result
+
+Watch:
+
+```text
+ADC1->DR
+sensor_value
+```
+
+포텐셔미터를 움직일 때:
+
+```text
+0
 ↓
 500
 ↓
@@ -776,21 +1238,59 @@ sensor_value</span></code></pre><p><span>포텐셔미터를 움직일 때:</span
 ↓
 2500
 ↓
-4095</span></code></pre><p><span>처럼 값이 변하는지 확인한다.</span></p><div><hr></div><h2><span>6. UART Terminal</span></h2><p><span>Expected:</span></p><pre><code><span>Sensor Value: 213
+4095
+```
+
+처럼 값이 변하는지 확인한다.
+
+---
+
+## 6. UART Terminal
+
+Expected:
+
+```text
+Sensor Value: 213
 Sensor Value: 506
 Sensor Value: 1058
 Sensor Value: 2037
 Sensor Value: 3120
-Sensor Value: 4051</span></code></pre><p><span>실제 값은 입력 전압에 따라 달라진다.</span></p><div><hr></div><h1><span>20. Screenshots to Add</span></h1><pre><code><span>images/ch11_build.png
+Sensor Value: 4051
+```
+
+실제 값은 입력 전압에 따라 달라진다.
+
+---
+
+# 20. Screenshots to Add
+
+```text
+images/ch11_build.png
 images/ch11_adc_registers.png
 images/ch11_adc_min.png
 images/ch11_adc_mid.png
 images/ch11_adc_max.png
-images/ch11_terminal.png</span></code></pre><p><span>가장 좋은 증거:</span></p><pre><code><span>Potentiometer Position
+images/ch11_terminal.png
+```
+
+가장 좋은 증거:
+
+```text
+Potentiometer Position
 +
-ADC1-&gt;DR
+ADC1->DR
 +
-UART Terminal Value</span></code></pre><p><span>를 같이 보여주는 것이다.</span></p><div><hr></div><h1><span>21. Key Points</span></h1><pre><code><span>Analog Voltage
+UART Terminal Value
+```
+
+를 같이 보여주는 것이다.
+
+---
+
+# 21. Key Points
+
+```text
+Analog Voltage
       ↓
 PA1
       ↓
@@ -808,6 +1308,19 @@ DR
       ↓
 0 ~ 4095
       ↓
-UART</span></code></pre><ul><li><p><span>PA1은 ADC1_IN1로 사용한다.</span></p></li><li><p><span>ADC input pin은 Analog mode로 설정한다.</span></p></li><li><p><span>ADC1은 APB2 clock을 사용한다.</span></p></li><li><p><code><span>SQR3</span></code><span>에서 첫 번째 conversion channel을 선택한다.</span></p></li><li><p><code><span>SQR1</span></code><span>에서 sequence length를 설정한다.</span></p></li><li><p><code><span>ADON</span></code><span>은 ADC를 enable한다.</span></p></li><li><p><code><span>CONT</span></code><span>는 continuous conversion을 enable한다.</span></p></li><li><p><code><span>SWSTART</span></code><span>는 software conversion start다.</span></p></li><li><p><code><span>EOC</span></code><span>는 conversion 완료를 나타낸다.</span></p></li><li><p><code><span>DR</span></code><span>에는 ADC conversion 결과가 저장된다.</span></p></li><li><p><span>12-bit ADC 결과 범위는 </span><code><span>0 ~ 4095</span></code><span>다.</span></p></li><li><p><span>이번 구현은 </span><strong><span>EOC polling 방식</span></strong><span>이다.</span></p></li><li><p><span>실제 board에서 포텐셔미터 입력에 따른 ADC 값 변화까지 확인했다.</span></p></li></ul></body></html><!--EndFragment-->
-</body>
-</html>
+UART
+```
+
+- PA1은 ADC1\_IN1로 사용한다.
+- ADC input pin은 Analog mode로 설정한다.
+- ADC1은 APB2 clock을 사용한다.
+- `SQR3`에서 첫 번째 conversion channel을 선택한다.
+- `SQR1`에서 sequence length를 설정한다.
+- `ADON`은 ADC를 enable한다.
+- `CONT`는 continuous conversion을 enable한다.
+- `SWSTART`는 software conversion start다.
+- `EOC`는 conversion 완료를 나타낸다.
+- `DR`에는 ADC conversion 결과가 저장된다.
+- 12-bit ADC 결과 범위는 `0 ~ 4095`다.
+- 이번 구현은 **EOC polling 방식**이다.
+- 실제 board에서 포텐셔미터 입력에 따른 ADC 값 변화까지 확인했다.
